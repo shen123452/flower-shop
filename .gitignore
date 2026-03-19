@@ -1,0 +1,34 @@
+# Java / Maven
+/target/
+*.log
+hs_err_pid*
+replay_pid*
+compile-debug.log
+
+# Local data / runtime files
+/data/
+*-cookie.txt
+*.tmp
+*.temp
+
+# Node / Vite
+/frontend-admin/node_modules/
+/frontend-admin/dist/
+/frontend-client/node_modules/
+/frontend-client/dist/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Frontend build output copied into Spring static resources
+/src/main/resources/static/admin/
+/src/main/resources/static/client/
+
+# IDE / Editor
+*.iml
+/.idea/
+/.vscode/
+
+# OS files
+.DS_Store
+Thumbs.db
