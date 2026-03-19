@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.flower.shop.mapper.OrderMapper">
+
+    <resultMap id="orderResultMap" type="com.flower.shop.model.SaleOrder">
+        <id column="id" property="id"/>
+        <result column="customer_user_id" property="customerUserId"/>
+        <result column="customer_name" property="customerName"/>
+        <result column="phone" property="phone"/>
+        <result column="delivery_address" property="deliveryAddress"/>
+        <result column="delivery_time" property="deliveryTime"/>
+        <result column="note" property="note"/>
+        <result column="status" property="status"/>
+        <result column="total_amount" property="totalAmount"/>
+        <result column="created_at" property="createdAt"/>
+    </resultMap>
+
+    <sql id="orderColumns">
+        id, customer_user_id, customer_name, phone, delivery_address, delivery_time, note, status, total_amount, created_at
+    </sql>
+
+    <select id="findAll" resultMap="orderResultMap">
+        SELECT <include refid="orderColumns"/>
+        FROM sale_orders
+        ORDER BY created_at DESC, id DESC
+    </select>
+
+    <select id="findRecent" resultMap="orderResultMap">
+        SELECT <include refid="orderColumns"/>
+        FROM sale_orders
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="findById" resultMap="orderResultMap">
+        SELECT <include refid="orderColumns"/>
+        FROM sale_orders
+        WHERE id = #{id}
+    </select>
+
+    <select id="findByCustomerUserId" resultMap="orderResultMap">
+        SELECT <include refid="orderColumns"/>
+        FROM sale_orders
+        WHERE customer_user_id = #{customerUserId}
+        ORDER BY created_at DESC, id DESC
+    </select>
+
+    <insert id="insert" parameterType="com.flower.shop.model.SaleOrder" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO sale_orders (
+            customer_user_id, customer_name, phone, delivery_address, delivery_time, note, status, total_amount, created_at
+        ) VALUES (
+            #{customerUserId}, #{customerName}, #{phone}, #{deliveryAddress}, #{deliveryTime}, #{note}, #{status}, #{totalAmount}, #{createdAt}
+        )
+    </insert>
+
+    <update id="updateStatus">
+        UPDATE sale_orders
+        SET status = #{status}
+        WHERE id = #{orderId}
+    </update>
+</mapper>

@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.flower.shop.mapper.FlowerMapper">
+
+    <resultMap id="flowerResultMap" type="com.flower.shop.model.Flower">
+        <id column="id" property="id"/>
+        <result column="name" property="name"/>
+        <result column="category" property="category"/>
+        <result column="color" property="color"/>
+        <result column="price" property="price"/>
+        <result column="stock" property="stock"/>
+        <result column="sold_count" property="soldCount"/>
+        <result column="description" property="description"/>
+        <result column="created_at" property="createdAt"/>
+    </resultMap>
+
+    <sql id="flowerColumns">
+        id, name, category, color, price, stock, sold_count, description, created_at
+    </sql>
+
+    <select id="countAll" resultType="long">
+        SELECT COUNT(*) FROM flowers
+    </select>
+
+    <select id="findAll" resultMap="flowerResultMap">
+        SELECT <include refid="flowerColumns"/>
+        FROM flowers
+        <where>
+            <if test="keyword != null and keyword != ''">
+                (
+                    LOWER(name) LIKE CONCAT('%', LOWER(#{keyword}), '%')
+                    OR LOWER(category) LIKE CONCAT('%', LOWER(#{keyword}), '%')
+                    OR LOWER(color) LIKE CONCAT('%', LOWER(#{keyword}), '%')
+                    OR LOWER(COALESCE(description, '')) LIKE CONCAT('%', LOWER(#{keyword}), '%')
+                )
+            </if>
+        </where>
+        ORDER BY id ASC
+    </select>
+
+    <select id="findClientCatalog" resultMap="flowerResultMap">
+        SELECT <include refid="flowerColumns"/>
+        FROM flowers
+        <where>
+            stock &gt; 0
+            <if test="keyword != null and keyword != ''">
+                AND (
+                    LOWER(name) LIKE CONCAT('%', LOWER(#{keyword}), '%')
+                    OR LOWER(category) LIKE CONCAT('%', LOWER(#{keyword}), '%')
+                    OR LOWER(color) LIKE CONCAT('%', LOWER(#{keyword}), '%')
+                    OR LOWER(COALESCE(description, '')) LIKE CONCAT('%', LOWER(#{keyword}), '%')
+                )
+            </if>
+            <if test="category != null and category != ''">
+                AND category = #{category}
+            </if>
+        </where>
+        ORDER BY sold_count DESC, created_at DESC, id DESC
+    </select>
+
+    <select id="findById" resultMap="flowerResultMap">
+        SELECT <include refid="flowerColumns"/>
+        FROM flowers
+        WHERE id = #{id}
+    </select>
+
+    <select id="findByIds" resultMap="flowerResultMap">
+        SELECT <include refid="flowerColumns"/>
+        FROM flowers
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+        ORDER BY id ASC
+    </select>
+
+    <select id="findCategoriesPreview" resultMap="flowerResultMap">
+        SELECT <include refid="flowerColumns"/>
+        FROM flowers
+        WHERE stock &gt; 0
+        ORDER BY sold_count DESC, stock DESC, id ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="findHotFlowers" resultMap="flowerResultMap">
+        SELECT <include refid="flowerColumns"/>
+        FROM flowers
+        WHERE stock &gt; 0
+        ORDER BY sold_count DESC, stock DESC, id ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="findNewestFlowers" resultMap="flowerResultMap">
+        SELECT <include refid="flowerColumns"/>
+        FROM flowers
+        WHERE stock &gt; 0
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="findCategories" resultType="string">
+        SELECT DISTINCT category
+        FROM flowers
+        ORDER BY category ASC
+    </select>
+
+    <insert id="insert" parameterType="com.flower.shop.model.Flower" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO flowers (
+            name, category, color, price, stock, sold_count, description, created_at
+        ) VALUES (
+            #{name}, #{category}, #{color}, #{price}, #{stock}, #{soldCount}, #{description}, #{createdAt}
+        )
+    </insert>
+
+    <update id="updateInventory">
+        UPDATE flowers
+        SET stock = #{stock},
+            sold_count = #{soldCount}
+        WHERE id = #{id}
+    </update>
+</mapper>

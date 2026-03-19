@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.flower.shop.mapper.CustomerUserMapper">
+
+    <resultMap id="customerUserResultMap" type="com.flower.shop.model.CustomerUser">
+        <id column="id" property="id"/>
+        <result column="username" property="username"/>
+        <result column="password_hash" property="passwordHash"/>
+        <result column="display_name" property="displayName"/>
+        <result column="phone" property="phone"/>
+        <result column="enabled" property="enabled"/>
+        <result column="created_at" property="createdAt"/>
+    </resultMap>
+
+    <select id="findByUsername" resultMap="customerUserResultMap">
+        SELECT id, username, password_hash, display_name, phone, enabled, created_at
+        FROM customer_users
+        WHERE username = #{username}
+        LIMIT 1
+    </select>
+
+    <select id="findByPhone" resultMap="customerUserResultMap">
+        SELECT id, username, password_hash, display_name, phone, enabled, created_at
+        FROM customer_users
+        WHERE phone = #{phone}
+        LIMIT 1
+    </select>
+
+    <select id="findById" resultMap="customerUserResultMap">
+        SELECT id, username, password_hash, display_name, phone, enabled, created_at
+        FROM customer_users
+        WHERE id = #{id}
+        LIMIT 1
+    </select>
+
+    <insert id="insert" parameterType="com.flower.shop.model.CustomerUser" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO customer_users (
+            username, password_hash, display_name, phone, enabled, created_at
+        ) VALUES (
+            #{username}, #{passwordHash}, #{displayName}, #{phone}, #{enabled}, #{createdAt}
+        )
+    </insert>
+</mapper>
