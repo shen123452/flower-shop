@@ -23,3 +23,9 @@ mybatis:
   configuration:
     map-underscore-to-camel-case: true
     jdbc-type-for-null: 'NULL'
+
+ai:
+  provider: openai
+  api-key: sk-b0301d1fd3f6a63f6381052b3320b3acd7b7655c5863184defad370b4be5b434
+  base-url: https://xiaoni-ai.top
+  model: gpt-5.4

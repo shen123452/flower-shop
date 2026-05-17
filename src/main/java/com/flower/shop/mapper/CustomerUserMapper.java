@@ -14,4 +14,6 @@ public interface CustomerUserMapper {
     CustomerUser findById(@Param("id") Long id);
 
     int insert(CustomerUser customerUser);
+
+    int updatePasswordHash(@Param("id") Long id, @Param("passwordHash") String passwordHash);
 }

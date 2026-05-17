@@ -7,6 +7,7 @@ import com.flower.shop.model.SaleOrder;
 import com.flower.shop.service.ClientAuthService;
 import com.flower.shop.service.FlowerShopService;
 import jakarta.servlet.http.HttpSession;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -31,7 +32,7 @@ public class ClientOrderController {
     }
 
     @PostMapping
-    public ApiResponse<Map<String, Object>> createOrder(@RequestBody OrderForm orderForm, HttpSession session) {
+    public ApiResponse<Map<String, Object>> createOrder(@Valid @RequestBody OrderForm orderForm, HttpSession session) {
         ClientSessionUser user = clientAuthService.refreshSessionUser(session);
         Long orderId = flowerShopService.createClientOrder(
                 orderForm,

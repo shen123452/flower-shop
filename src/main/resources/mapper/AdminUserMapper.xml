@@ -23,4 +23,10 @@
         WHERE username = #{username}
         LIMIT 1
     </select>
+
+    <update id="updatePasswordHash">
+        UPDATE admin_users
+        SET password_hash = #{passwordHash}
+        WHERE id = #{id}
+    </update>
 </mapper>

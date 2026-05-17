@@ -94,27 +94,36 @@ public class FlowerShopService {
 
     @Transactional
     public Flower addFlower(FlowerForm form) {
-        String name = requireText(form.getName(), "花卉名称不能为空");
-        String category = requireText(form.getCategory(), "花卉分类不能为空");
-        String color = requireText(form.getColor(), "花卉颜色不能为空");
-        BigDecimal price = requirePrice(form.getPrice());
-        int stock = requireStock(form.getStock());
-
         Flower flower = new Flower();
-        flower.setName(name);
-        flower.setCategory(category);
-        flower.setColor(color);
-        flower.setPrice(price);
-        flower.setStock(stock);
+        fillFlowerFromForm(flower, form);
         flower.setSoldCount(0);
-        flower.setDescription(trim(form.getDescription()));
         flower.setCreatedAt(LocalDateTime.now());
         flowerMapper.insert(flower);
         return flower;
     }
 
     @Transactional
+    public Flower updateFlower(Long flowerId, FlowerForm form) {
+        Flower flower = requireFlower(flowerId);
+        fillFlowerFromForm(flower, form);
+        flowerMapper.update(flower);
+        return requireFlower(flowerId);
+    }
+
+    @Transactional
+    public void deleteFlower(Long flowerId) {
+        requireFlower(flowerId);
+        if (orderItemMapper.countByFlowerId(flowerId) > 0) {
+            throw new IllegalArgumentException("该商品已有订单记录，不能直接删除");
+        }
+        flowerMapper.deleteById(flowerId);
+    }
+
+    @Transactional
     public void adjustStock(Long flowerId, int delta) {
+        if (delta == 0) {
+            throw new IllegalArgumentException("请输入非 0 的库存调整值");
+        }
         Flower flower = requireFlower(flowerId);
         int updatedStock = flower.getStock() + delta;
         if (updatedStock < 0) {
@@ -138,7 +147,7 @@ public class FlowerShopService {
 
         Map<Long, Integer> requestedItems = collectRequestedItems(form.getItems());
         if (requestedItems.isEmpty()) {
-            throw new IllegalArgumentException("请至少选择一种花卉并填写数量");
+            throw new IllegalArgumentException("请至少选择一种花材并填写数量");
         }
 
         Map<Long, Flower> flowerMap = flowerMapper.findByIds(new ArrayList<>(requestedItems.keySet())).stream()
@@ -149,19 +158,24 @@ public class FlowerShopService {
         for (Map.Entry<Long, Integer> entry : requestedItems.entrySet()) {
             Flower flower = flowerMap.get(entry.getKey());
             if (flower == null) {
-                throw new IllegalArgumentException("花卉不存在，ID=" + entry.getKey());
-            }
-            int quantity = entry.getValue();
-            if (flower.getStock() < quantity) {
-                throw new IllegalArgumentException(flower.getName() + " 库存不足，当前剩余 " + flower.getStock());
+                throw new IllegalArgumentException("花材不存在，ID=" + entry.getKey());
             }
 
+            int quantity = entry.getValue();
             BigDecimal subtotal = flower.getPrice()
                     .multiply(BigDecimal.valueOf(quantity))
                     .setScale(2, RoundingMode.HALF_UP);
             OrderItem item = new OrderItem(flower.getId(), flower.getName(), quantity, flower.getPrice(), subtotal);
             orderItems.add(item);
             totalAmount = totalAmount.add(subtotal);
+        }
+
+        for (OrderItem item : orderItems) {
+            int affectedRows = flowerMapper.decreaseStock(item.getFlowerId(), item.getQuantity());
+            if (affectedRows == 0) {
+                Flower latest = requireFlower(item.getFlowerId());
+                throw new IllegalArgumentException(latest.getName() + " 库存不足，当前剩余 " + latest.getStock());
+            }
         }
 
         SaleOrder order = new SaleOrder();
@@ -178,14 +192,6 @@ public class FlowerShopService {
 
         for (OrderItem item : orderItems) {
             item.setOrderId(order.getId());
-            Flower flower = flowerMap.get(item.getFlowerId());
-            flowerMapper.updateInventory(
-                    flower.getId(),
-                    flower.getStock() - item.getQuantity(),
-                    flower.getSoldCount() + item.getQuantity()
-            );
-            flower.setStock(flower.getStock() - item.getQuantity());
-            flower.setSoldCount(flower.getSoldCount() + item.getQuantity());
         }
         orderItemMapper.batchInsert(orderItems);
         return order.getId();
@@ -240,23 +246,26 @@ public class FlowerShopService {
         if (currentStatus == OrderStatus.COMPLETED && newStatus != OrderStatus.COMPLETED) {
             throw new IllegalArgumentException("已完成订单不能回退状态");
         }
-
         if (!isAllowedTransition(currentStatus, newStatus)) {
             throw new IllegalArgumentException("当前订单状态不支持该操作");
         }
 
         if (newStatus == OrderStatus.CANCELLED) {
             for (OrderItem item : order.getItems()) {
-                Flower flower = requireFlower(item.getFlowerId());
-                flowerMapper.updateInventory(
-                        flower.getId(),
-                        flower.getStock() + item.getQuantity(),
-                        Math.max(0, flower.getSoldCount() - item.getQuantity())
-                );
+                flowerMapper.restoreStock(item.getFlowerId(), item.getQuantity());
             }
         }
 
         orderMapper.updateStatus(orderId, newStatus);
+    }
+
+    private void fillFlowerFromForm(Flower flower, FlowerForm form) {
+        flower.setName(requireText(form.getName(), "花材名称不能为空"));
+        flower.setCategory(requireText(form.getCategory(), "花材分类不能为空"));
+        flower.setColor(requireText(form.getColor(), "花材颜色不能为空"));
+        flower.setPrice(requirePrice(form.getPrice()));
+        flower.setStock(requireStock(form.getStock()));
+        flower.setDescription(trim(form.getDescription()));
     }
 
     private boolean isAllowedTransition(OrderStatus currentStatus, OrderStatus newStatus) {
@@ -349,10 +358,10 @@ public class FlowerShopService {
 
     private List<Map<String, Object>> buildFlowerMeanings(List<Flower> featuredFlowers, List<Flower> newestFlowers) {
         List<Map<String, Object>> meanings = new ArrayList<>();
-        meanings.add(flowerMeaning(findFirstFlowerName(featuredFlowers, newestFlowers, "玫瑰"), "热烈、坚定、适合重要表达。", "告白和纪念日"));
-        meanings.add(flowerMeaning(findFirstFlowerName(featuredFlowers, newestFlowers, "郁金香"), "温柔、浪漫、适合送给在意的人。", "生日与约会"));
-        meanings.add(flowerMeaning(findFirstFlowerName(featuredFlowers, newestFlowers, "百合"), "真诚、祝福、适合表达体面和心意。", "祝贺与探望"));
-        meanings.add(flowerMeaning(findFirstFlowerName(featuredFlowers, newestFlowers, "向日葵"), "阳光、鼓励、带来积极情绪。", "朋友与成长时刻"));
+        meanings.add(flowerMeaning(findFirstFlowerName(featuredFlowers, newestFlowers, "玫瑰"), "热烈、坚定，适合重要表达。", "告白和纪念日"));
+        meanings.add(flowerMeaning(findFirstFlowerName(featuredFlowers, newestFlowers, "郁金香"), "温柔、浪漫，适合送给在意的人。", "生日与约会"));
+        meanings.add(flowerMeaning(findFirstFlowerName(featuredFlowers, newestFlowers, "百合"), "真诚、祝福，适合表达体面和心意。", "祝贺与探望"));
+        meanings.add(flowerMeaning(findFirstFlowerName(featuredFlowers, newestFlowers, "向日葵"), "阳光、鼓励，带来积极情绪。", "朋友与成长时刻"));
         return meanings;
     }
 
@@ -425,7 +434,7 @@ public class FlowerShopService {
     private Flower requireFlower(Long id) {
         Flower flower = flowerMapper.findById(id);
         if (flower == null) {
-            throw new IllegalArgumentException("花卉不存在，ID=" + id);
+            throw new IllegalArgumentException("花材不存在，ID=" + id);
         }
         return flower;
     }

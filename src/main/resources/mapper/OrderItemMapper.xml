@@ -39,4 +39,10 @@
             )
         </foreach>
     </insert>
+
+    <select id="countByFlowerId" resultType="long">
+        SELECT COUNT(*)
+        FROM sale_order_items
+        WHERE flower_id = #{flowerId}
+    </select>
 </mapper>

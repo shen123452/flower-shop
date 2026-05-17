@@ -4,6 +4,7 @@ import com.flower.shop.model.ApiResponse;
 import com.flower.shop.model.OrderStatusRequest;
 import com.flower.shop.model.SaleOrder;
 import com.flower.shop.service.FlowerShopService;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -29,7 +30,7 @@ public class AdminOrderController {
     }
 
     @PostMapping("/{id}/status")
-    public ApiResponse<Void> updateStatus(@PathVariable Long id, @RequestBody OrderStatusRequest request) {
+    public ApiResponse<Void> updateStatus(@PathVariable Long id, @Valid @RequestBody OrderStatusRequest request) {
         flowerShopService.updateOrderStatus(id, request.getStatus());
         return ApiResponse.ok("订单状态更新成功", null);
     }

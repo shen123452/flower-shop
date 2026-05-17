@@ -27,17 +27,11 @@ public class ClientAuthService {
 
     @Transactional
     public void register(ClientRegisterRequest request) {
-        String username = requireText(request == null ? null : request.getUsername(), "用户名不能为空");
-        String password = requireText(request == null ? null : request.getPassword(), "密码不能为空");
-        String displayName = requireText(request == null ? null : request.getDisplayName(), "昵称不能为空");
-        String phone = normalizePhone(request == null ? null : request.getPhone());
+        String username = request.getUsername().trim();
+        String password = request.getPassword().trim();
+        String displayName = request.getDisplayName().trim();
+        String phone = normalizePhone(request.getPhone());
 
-        if (username.length() < 4 || username.length() > 20) {
-            throw new IllegalArgumentException("用户名长度需在 4 到 20 位之间");
-        }
-        if (password.length() < 6) {
-            throw new IllegalArgumentException("密码至少需要 6 位");
-        }
         if (customerUserMapper.findByUsername(username) != null) {
             throw new IllegalArgumentException("用户名已存在");
         }
@@ -47,7 +41,7 @@ public class ClientAuthService {
 
         CustomerUser customerUser = new CustomerUser();
         customerUser.setUsername(username);
-        customerUser.setPasswordHash(PasswordUtils.sha256(password));
+        customerUser.setPasswordHash(PasswordUtils.hash(password));
         customerUser.setDisplayName(displayName);
         customerUser.setPhone(phone);
         customerUser.setEnabled(true);
@@ -55,9 +49,10 @@ public class ClientAuthService {
         customerUserMapper.insert(customerUser);
     }
 
+    @Transactional
     public ClientSessionStatus login(ClientLoginRequest request, HttpSession session) {
-        String username = requireText(request == null ? null : request.getUsername(), "用户名不能为空");
-        String password = requireText(request == null ? null : request.getPassword(), "密码不能为空");
+        String username = request.getUsername().trim();
+        String password = request.getPassword().trim();
 
         CustomerUser user = customerUserMapper.findByUsername(username);
         if (user == null || !PasswordUtils.matches(password, user.getPasswordHash())) {
@@ -65,6 +60,9 @@ public class ClientAuthService {
         }
         if (!Boolean.TRUE.equals(user.getEnabled())) {
             throw new UnauthorizedException("当前账号已被停用");
+        }
+        if (PasswordUtils.needsRehash(user.getPasswordHash())) {
+            customerUserMapper.updatePasswordHash(user.getId(), PasswordUtils.hash(password));
         }
 
         ClientSessionUser sessionUser = toSessionUser(user);
@@ -111,18 +109,9 @@ public class ClientAuthService {
         return new ClientSessionUser(user.getId(), user.getUsername(), user.getDisplayName(), user.getPhone());
     }
 
-    private String requireText(String value, String message) {
-        String trimmed = value == null ? "" : value.trim();
-        if (trimmed.isBlank()) {
-            throw new IllegalArgumentException(message);
-        }
-        return trimmed;
-    }
-
     private String normalizePhone(String value) {
-        String phone = requireText(value, "手机号不能为空")
-                .replace(" ", "")
-                .replace("-", "");
+        String phone = value == null ? "" : value.trim();
+        phone = phone.replace(" ", "").replace("-", "");
         if (phone.startsWith("+86")) {
             phone = phone.substring(3);
         } else if (phone.startsWith("86") && phone.length() == 13) {

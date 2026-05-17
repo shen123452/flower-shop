@@ -29,5 +29,13 @@ public interface FlowerMapper {
 
     int insert(Flower flower);
 
+    int update(Flower flower);
+
     int updateInventory(@Param("id") Long id, @Param("stock") int stock, @Param("soldCount") int soldCount);
+
+    int decreaseStock(@Param("id") Long id, @Param("quantity") int quantity);
+
+    int restoreStock(@Param("id") Long id, @Param("quantity") int quantity);
+
+    int deleteById(@Param("id") Long id);
 }

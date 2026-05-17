@@ -28,6 +28,10 @@ function createSummary() {
   };
 }
 
+function createFlowerForm() {
+  return { name: "", category: "", color: "", price: "", stock: "", description: "" };
+}
+
 const auth = reactive({ ready: false, authenticated: false, submitting: false, user: null });
 const loginForm = reactive({ username: "admin", password: "" });
 const dashboard = reactive({
@@ -42,7 +46,8 @@ const flowerKeyword = ref("");
 const loading = ref(false);
 const activeView = ref("overview");
 const stockDeltaMap = reactive({});
-const flowerForm = reactive({ name: "", category: "", color: "", price: "", stock: "", description: "" });
+const flowerForm = reactive(createFlowerForm());
+const editingFlowerId = ref(null);
 const toasts = ref([]);
 const confirmDialog = reactive({ visible: false, title: "", message: "", variant: "warning", confirmText: "确认", onConfirm: null });
 const orderStatusFilter = ref("");
@@ -72,6 +77,10 @@ const orderStatusCounts = computed(() => {
   }
   return counts;
 });
+const isEditingFlower = computed(() => editingFlowerId.value !== null);
+const flowerFormTitle = computed(() => (isEditingFlower.value ? "编辑花材" : "新增花材"));
+const flowerFormLabel = computed(() => (isEditingFlower.value ? "商品编辑" : "商品录入"));
+const flowerSubmitText = computed(() => (isEditingFlower.value ? "保存修改" : "保存商品"));
 
 onMounted(() => bootstrapAuth());
 
@@ -147,8 +156,8 @@ async function loadOrders() {
   orders.value = await request("/api/admin/orders");
 }
 
-async function submitFlower() {
-  const payload = {
+function buildFlowerPayload() {
+  return {
     name: flowerForm.name.trim(),
     category: flowerForm.category.trim(),
     color: flowerForm.color.trim(),
@@ -156,10 +165,59 @@ async function submitFlower() {
     stock: Number(flowerForm.stock),
     description: flowerForm.description.trim()
   };
+}
+
+function resetFlowerForm() {
+  editingFlowerId.value = null;
+  Object.assign(flowerForm, createFlowerForm());
+}
+
+function startEditFlower(flower) {
+  editingFlowerId.value = flower.id;
+  Object.assign(flowerForm, {
+    name: flower.name || "",
+    category: flower.category || "",
+    color: flower.color || "",
+    price: flower.price ?? "",
+    stock: flower.stock ?? "",
+    description: flower.description || ""
+  });
+}
+
+async function submitFlower() {
+  const payload = buildFlowerPayload();
   try {
-    await request("/api/admin/flowers", { method: "POST", body: payload });
-    Object.assign(flowerForm, { name: "", category: "", color: "", price: "", stock: "", description: "" });
-    showMessage("商品已加入库存台账");
+    if (isEditingFlower.value) {
+      await request(`/api/admin/flowers/${editingFlowerId.value}`, { method: "PUT", body: payload });
+      showMessage("商品信息已更新");
+    } else {
+      await request("/api/admin/flowers", { method: "POST", body: payload });
+      showMessage("商品已加入库存台账");
+    }
+    resetFlowerForm();
+    await Promise.all([loadDashboard(), loadFlowers()]);
+  } catch (error) {
+    if (!handleUnauthorized(error)) showMessage(error.message, "error");
+  }
+}
+
+function confirmDeleteFlower(flower) {
+  showConfirm({
+    title: "删除商品",
+    message: `确定要删除“${flower.name}”吗？删除后无法恢复。`,
+    variant: "danger",
+    confirmText: "确认删除",
+    onConfirm: () => deleteFlower(flower.id)
+  });
+}
+
+async function deleteFlower(id) {
+  try {
+    await request(`/api/admin/flowers/${id}`, { method: "DELETE" });
+    if (editingFlowerId.value === id) {
+      resetFlowerForm();
+    }
+    showMessage("商品已删除");
     await Promise.all([loadDashboard(), loadFlowers()]);
   } catch (error) {
     if (!handleUnauthorized(error)) showMessage(error.message, "error");
@@ -252,6 +310,7 @@ function resetAuthState() {
   flowers.value = [];
   orders.value = [];
   flowerKeyword.value = "";
+  resetFlowerForm();
   for (const key of Object.keys(stockDeltaMap)) delete stockDeltaMap[key];
 }
 
@@ -607,9 +666,10 @@ function userInitial(user) {
               <article class="panel">
                 <div class="panel-header">
                   <div>
-                    <div class="panel-label">商品录入</div>
-                    <h3>新增花材</h3>
+                    <div class="panel-label">{{ flowerFormLabel }}</div>
+                    <h3>{{ flowerFormTitle }}</h3>
                   </div>
+                  <button v-if="isEditingFlower" class="btn btn-ghost btn-sm" type="button" @click="resetFlowerForm">取消编辑</button>
                 </div>
                 <form class="form-grid" @submit.prevent="submitFlower">
                   <div class="form-group">
@@ -629,7 +689,7 @@ function userInitial(user) {
                     <input v-model="flowerForm.price" class="input-field" type="number" min="0.01" step="0.01" />
                   </div>
                   <div class="form-group">
-                    <label>初始库存</label>
+                    <label>{{ isEditingFlower ? "当前库存" : "初始库存" }}</label>
                     <input v-model="flowerForm.stock" class="input-field" type="number" min="0" step="1" />
                   </div>
                   <div class="form-group full-span">
@@ -637,7 +697,8 @@ function userInitial(user) {
                     <textarea v-model="flowerForm.description" class="input-field" rows="3" placeholder="补充花语、适合场景与搭配建议"></textarea>
                   </div>
                   <div class="form-actions">
-                    <button class="btn btn-primary" type="submit">保存商品</button>
+                    <button v-if="isEditingFlower" class="btn btn-ghost" type="button" @click="resetFlowerForm">取消</button>
+                    <button class="btn btn-primary" type="submit">{{ flowerSubmitText }}</button>
                   </div>
                 </form>
               </article>
@@ -684,6 +745,7 @@ function userInitial(user) {
                       <th>库存</th>
                       <th>销量</th>
                       <th>库存调整</th>
+                      <th>商品操作</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -700,6 +762,12 @@ function userInitial(user) {
                         <div class="inline-actions">
                           <input v-model="stockDeltaMap[flower.id]" class="input-field" type="number" step="1" placeholder="如 8 或 -3" />
                           <button class="btn btn-sm btn-secondary" type="button" @click="adjustStock(flower.id)">更新</button>
+                        </div>
+                      </td>
+                      <td>
+                        <div class="inline-actions wrap-actions">
+                          <button class="btn btn-sm btn-ghost" type="button" @click="startEditFlower(flower)">编辑</button>
+                          <button class="btn btn-sm btn-danger" type="button" @click="confirmDeleteFlower(flower)">删除</button>
                         </div>
                       </td>
                     </tr>

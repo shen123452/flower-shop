@@ -10,4 +10,6 @@ public interface AdminUserMapper {
     long countAll();
 
     AdminUser findByUsername(@Param("username") String username);
+
+    int updatePasswordHash(@Param("id") Long id, @Param("passwordHash") String passwordHash);
 }

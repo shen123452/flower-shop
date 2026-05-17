@@ -42,4 +42,10 @@
             #{username}, #{passwordHash}, #{displayName}, #{phone}, #{enabled}, #{createdAt}
         )
     </insert>
+
+    <update id="updatePasswordHash">
+        UPDATE customer_users
+        SET password_hash = #{passwordHash}
+        WHERE id = #{id}
+    </update>
 </mapper>

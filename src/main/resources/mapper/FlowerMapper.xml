@@ -114,10 +114,41 @@
         )
     </insert>
 
+    <update id="update" parameterType="com.flower.shop.model.Flower">
+        UPDATE flowers
+        SET name = #{name},
+            category = #{category},
+            color = #{color},
+            price = #{price},
+            stock = #{stock},
+            description = #{description}
+        WHERE id = #{id}
+    </update>
+
     <update id="updateInventory">
         UPDATE flowers
         SET stock = #{stock},
             sold_count = #{soldCount}
         WHERE id = #{id}
     </update>
+
+    <update id="decreaseStock">
+        UPDATE flowers
+        SET stock = stock - #{quantity},
+            sold_count = sold_count + #{quantity}
+        WHERE id = #{id}
+          AND stock &gt;= #{quantity}
+    </update>
+
+    <update id="restoreStock">
+        UPDATE flowers
+        SET stock = stock + #{quantity},
+            sold_count = GREATEST(0, sold_count - #{quantity})
+        WHERE id = #{id}
+    </update>
+
+    <delete id="deleteById">
+        DELETE FROM flowers
+        WHERE id = #{id}
+    </delete>
 </mapper>

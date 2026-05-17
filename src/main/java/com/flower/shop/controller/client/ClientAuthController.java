@@ -6,6 +6,7 @@ import com.flower.shop.model.ClientRegisterRequest;
 import com.flower.shop.model.ClientSessionStatus;
 import com.flower.shop.service.ClientAuthService;
 import jakarta.servlet.http.HttpSession;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -23,13 +24,13 @@ public class ClientAuthController {
     }
 
     @PostMapping("/register")
-    public ApiResponse<Void> register(@RequestBody ClientRegisterRequest request) {
+    public ApiResponse<Void> register(@Valid @RequestBody ClientRegisterRequest request) {
         clientAuthService.register(request);
         return ApiResponse.ok("注册成功，请登录", null);
     }
 
     @PostMapping("/login")
-    public ApiResponse<ClientSessionStatus> login(@RequestBody ClientLoginRequest request, HttpSession session) {
+    public ApiResponse<ClientSessionStatus> login(@Valid @RequestBody ClientLoginRequest request, HttpSession session) {
         return ApiResponse.ok("登录成功", clientAuthService.login(request, session));
     }
 

@@ -64,6 +64,10 @@ const confirmDialog = reactive({
   confirmText: "确认",
   onConfirm: null
 });
+const previewDialog = reactive({
+  visible: false,
+  flower: null
+});
 const cancellingOrderId = ref(null);
 const orderForm = reactive({
   customerName: "",
@@ -72,6 +76,21 @@ const orderForm = reactive({
   deliveryTime: "",
   note: "",
   items: [createOrderItem()]
+});
+const uiState = reactive({
+  likedFlowerIds: [],
+  bagCount: 0
+});
+const agent = reactive({
+  open: false,
+  sending: false,
+  input: "",
+  messages: [
+    {
+      role: "assistant",
+      text: "你好，我是购花助手。你可以问我送礼场景、花语搭配、花材推荐，或者让我帮你缩小选择范围。"
+    }
+  ]
 });
 let toastId = 0;
 
@@ -87,6 +106,10 @@ const newArrivalFlowers = computed(() => home.newArrivalFlowers.slice(0, 6));
 const meaningHighlights = computed(() => home.flowerMeanings.slice(0, 4));
 const sceneRecommendations = computed(() => home.sceneRecommendations.slice(0, 4));
 const serviceHighlights = computed(() => home.serviceHighlights.slice(0, 4));
+const categoryQuickLinks = computed(() => {
+  const preview = home.categoryPreview?.length ? home.categoryPreview : home.featuredFlowers;
+  return preview.slice(0, 4);
+});
 const accountLabel = computed(() => auth.user?.displayName || auth.user?.username || "花店会员");
 
 onMounted(() => {
@@ -238,13 +261,98 @@ async function applyScene(scene) {
 
 function jumpToOrderWithFlower(flower) {
   activeView.value = "order";
+  uiState.bagCount += 1;
   orderForm.items = [createOrderItem(flower?.id ? String(flower.id) : "")];
+  closePreview();
+}
+
+function toggleLikeFlower(flowerId) {
+  const idx = uiState.likedFlowerIds.indexOf(flowerId);
+  if (idx >= 0) {
+    uiState.likedFlowerIds.splice(idx, 1);
+  } else {
+    uiState.likedFlowerIds.push(flowerId);
+  }
+}
+
+function isFlowerLiked(flowerId) {
+  return uiState.likedFlowerIds.includes(flowerId);
+}
+
+function flowerMeaningText(flowerName) {
+  const match = home.flowerMeanings.find((item) => item.flowerName === flowerName);
+  return match?.meaning || "适合节日表达与日常惊喜。";
+}
+
+function flowerOccasionText(flower) {
+  const match = home.flowerMeanings.find((item) => item.flowerName === flower.name);
+  if (match?.occasion) return match.occasion;
+  const scene = home.sceneRecommendations.find((item) => item.category && item.category === flower.category);
+  return scene?.title || "送礼推荐";
+}
+
+function flowerBadgeText(flower) {
+  if (flower.soldCount > 20) return "热销";
+  if (flower.stock <= 10) return "库存紧张";
+  return "推荐";
+}
+
+function flowerSecondaryBadgeText(flower) {
+  if (flower.createdAt) return "上新";
+  return flower.color || "精选";
+}
+
+function flowerPriceHint(flower) {
+  if (flower.stock <= 10) return "适合尽快下单";
+  if (flower.soldCount > 20) return "很多人都在选";
+  return "支持同城配送";
+}
+
+function openPreview(flower) {
+  previewDialog.visible = true;
+  previewDialog.flower = flower;
+}
+
+function closePreview() {
+  previewDialog.visible = false;
+  previewDialog.flower = null;
 }
 
 async function clearFilters() {
   keyword.value = "";
   selectedCategory.value = "";
   await submitSearch();
+}
+
+function toggleAgent() {
+  agent.open = !agent.open;
+}
+
+function appendAgentMessage(role, text) {
+  agent.messages.push({ role, text });
+}
+
+async function sendAgentMessage() {
+  const message = agent.input.trim();
+  if (!message || agent.sending) return;
+  appendAgentMessage("user", message);
+  agent.input = "";
+  agent.sending = true;
+  try {
+    const data = await request("/api/client/agent/chat", {
+      method: "POST",
+      body: { message }
+    });
+    appendAgentMessage("assistant", data.reply || "我暂时没有整理出合适建议，你可以换个说法再问我。");
+  } catch (error) {
+    if (handleUnauthorized(error)) {
+      appendAgentMessage("assistant", "你的登录状态已失效，请重新登录后再继续使用购花助手。");
+    } else {
+      appendAgentMessage("assistant", error.message || "智能助手暂时不可用，请稍后再试。");
+    }
+  } finally {
+    agent.sending = false;
+  }
 }
 
 function switchToMeanings() {
@@ -331,6 +439,18 @@ function resetAuthState() {
   orderForm.deliveryAddress = "";
   orderForm.note = "";
   orderForm.items = [createOrderItem()];
+  uiState.likedFlowerIds = [];
+  uiState.bagCount = 0;
+  agent.open = false;
+  agent.sending = false;
+  agent.input = "";
+  agent.messages = [
+    {
+      role: "assistant",
+      text: "你好，我是购花助手。你可以问我送礼场景、花语搭配、花材推荐，或者让我帮你缩小选择范围。"
+    }
+  ];
+  closePreview();
   setDefaultDeliveryTime();
 }
 
@@ -480,6 +600,45 @@ function userInitial(user) {
       </div>
     </div>
 
+    <div v-if="previewDialog.visible && previewDialog.flower" class="modal-overlay" @click.self="closePreview">
+      <div class="modal-card preview-card">
+        <div class="modal-header">
+          <span class="modal-icon warning">✿</span>
+          <div>
+            <h3>{{ previewDialog.flower.name }}</h3>
+            <p class="preview-subtitle">{{ previewDialog.flower.category }} · {{ previewDialog.flower.color }}</p>
+          </div>
+        </div>
+        <div class="modal-body preview-body">
+          <div class="preview-badges">
+            <span class="flower-tag">{{ previewDialog.flower.category }}</span>
+            <span class="flower-subtag">{{ flowerBadgeText(previewDialog.flower) }}</span>
+            <span class="flower-detail-chip">{{ flowerOccasionText(previewDialog.flower) }}</span>
+          </div>
+          <p class="preview-description">{{ previewDialog.flower.description || "这款花材适合节日祝福、告白和日常惊喜。" }}</p>
+          <div class="preview-copy">
+            <strong>花语</strong>
+            <p>{{ flowerMeaningText(previewDialog.flower.name) }}</p>
+          </div>
+          <div class="preview-copy">
+            <strong>购买建议</strong>
+            <p>{{ flowerPriceHint(previewDialog.flower) }}，当前库存 {{ previewDialog.flower.stock }} 件。</p>
+          </div>
+          <div class="preview-price-row">
+            <div>
+              <span class="price">{{ formatMoney(previewDialog.flower.price) }}</span>
+              <span class="price-hint">支持同城配送与订单备注</span>
+            </div>
+            <span class="stock" :class="{ low: previewDialog.flower.lowStock }">库存 {{ previewDialog.flower.stock }}</span>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-ghost" type="button" @click="closePreview">稍后再看</button>
+          <button class="btn btn-primary" type="button" @click="jumpToOrderWithFlower(previewDialog.flower)">立即选购</button>
+        </div>
+      </div>
+    </div>
+
     <template v-if="!auth.ready">
       <main class="auth-shell">
         <section class="login-layout loading-layout">
@@ -602,6 +761,14 @@ function userInitial(user) {
               <form class="client-search" @submit.prevent="submitSearch">
                 <input v-model="keyword" class="input-field" type="text" placeholder="搜索花束、分类、颜色..." />
               </form>
+              <button type="button" class="toolbar-icon" aria-label="收藏夹">
+                <span class="toolbar-heart">❤</span>
+                <span v-if="uiState.likedFlowerIds.length" class="toolbar-count">{{ uiState.likedFlowerIds.length }}</span>
+              </button>
+              <button type="button" class="toolbar-icon" aria-label="购物袋">
+                <span class="toolbar-bag">袋</span>
+                <span v-if="uiState.bagCount" class="toolbar-count">{{ uiState.bagCount }}</span>
+              </button>
               <span class="status-badge online">
                 <span class="status-dot"></span>
                 {{ loading ? "同步中" : accountLabel }}
@@ -706,14 +873,28 @@ function userInitial(user) {
               <div v-if="!featuredFlowers.length" class="empty-state">当前没有推荐花材。</div>
               <div v-else class="flower-grid">
                 <article v-for="flower in featuredFlowers" :key="flower.id" class="flower-card interactive">
-                  <span class="flower-tag">{{ flower.category }}</span>
+                  <button class="flower-like-btn" type="button" @click="toggleLikeFlower(flower.id)">
+                    {{ isFlowerLiked(flower.id) ? "♥" : "♡" }}
+                  </button>
+                  <div class="flower-card-badges">
+                    <span class="flower-tag">{{ flower.category }}</span>
+                    <span class="flower-subtag">{{ flowerBadgeText(flower) }}</span>
+                  </div>
                   <strong>{{ flower.name }}</strong>
                   <p>{{ flower.color }} · {{ flower.description || "适合作为节日心意和惊喜礼物" }}</p>
+                  <div class="flower-detail-chip">{{ flowerOccasionText(flower) }}</div>
+                  <div class="flower-copy">{{ flowerMeaningText(flower.name) }}</div>
                   <div class="flower-meta">
-                    <span class="price">{{ formatMoney(flower.price) }}</span>
+                    <div>
+                      <span class="price">{{ formatMoney(flower.price) }}</span>
+                      <span class="price-hint">{{ flowerPriceHint(flower) }}</span>
+                    </div>
                     <span class="stock">库存 {{ flower.stock }}</span>
                   </div>
-                  <button class="btn btn-primary btn-sm" type="button" @click="jumpToOrderWithFlower(flower)">立即选购</button>
+                  <div class="flower-actions">
+                    <button class="btn btn-secondary btn-sm" type="button" @click="openPreview(flower)">快速预览</button>
+                    <button class="btn btn-primary btn-sm" type="button" @click="jumpToOrderWithFlower(flower)">立即选购</button>
+                  </div>
                 </article>
               </div>
             </section>
@@ -755,6 +936,28 @@ function userInitial(user) {
                 </div>
               </article>
             </section>
+
+            <section class="panel">
+              <div class="panel-header">
+                <div>
+                  <div class="panel-label">快捷分类</div>
+                  <h3>快速进入选花</h3>
+                </div>
+              </div>
+              <div v-if="!categoryQuickLinks.length" class="empty-state">当前暂无分类预览。</div>
+              <div v-else class="quick-category-grid">
+                <button
+                  v-for="item in categoryQuickLinks"
+                  :key="`${item.category}-${item.id}`"
+                  type="button"
+                  class="quick-category-card"
+                  @click="chooseCategory(item.category)"
+                >
+                  <strong>{{ item.category }}</strong>
+                  <p>{{ item.name }}</p>
+                </button>
+              </div>
+            </section>
           </template>
 
           <template v-if="activeView === 'catalog'">
@@ -774,14 +977,28 @@ function userInitial(user) {
               <div v-if="!flowers.length" class="empty-state">没有找到匹配的花材。</div>
               <div v-else class="flower-grid">
                 <article v-for="flower in flowers" :key="flower.id" class="flower-card interactive">
-                  <span class="flower-tag">{{ flower.category }}</span>
+                  <button class="flower-like-btn" type="button" @click="toggleLikeFlower(flower.id)">
+                    {{ isFlowerLiked(flower.id) ? "♥" : "♡" }}
+                  </button>
+                  <div class="flower-card-badges">
+                    <span class="flower-tag">{{ flower.category }}</span>
+                    <span class="flower-subtag">{{ flowerSecondaryBadgeText(flower) }}</span>
+                  </div>
                   <strong>{{ flower.name }}</strong>
                   <p>{{ flower.color }} · {{ flower.description || "适合即买即送，表达当下心意" }}</p>
+                  <div class="flower-detail-chip">{{ flowerOccasionText(flower) }}</div>
+                  <div class="flower-copy">{{ flowerMeaningText(flower.name) }}</div>
                   <div class="flower-meta">
-                    <span class="price">{{ formatMoney(flower.price) }}</span>
+                    <div>
+                      <span class="price">{{ formatMoney(flower.price) }}</span>
+                      <span class="price-hint">{{ flowerPriceHint(flower) }}</span>
+                    </div>
                     <span class="stock" :class="{ low: flower.lowStock }">库存 {{ flower.stock }}</span>
                   </div>
-                  <button class="btn btn-primary btn-sm" type="button" @click="jumpToOrderWithFlower(flower)">立即选购</button>
+                  <div class="flower-actions">
+                    <button class="btn btn-secondary btn-sm" type="button" @click="openPreview(flower)">快速预览</button>
+                    <button class="btn btn-primary btn-sm" type="button" @click="jumpToOrderWithFlower(flower)">立即选购</button>
+                  </div>
                 </article>
               </div>
             </section>
@@ -945,6 +1162,45 @@ function userInitial(user) {
             </div>
           </footer>
         </main>
+
+        <div class="agent-widget" :class="{ open: agent.open }">
+          <button class="agent-fab" type="button" @click="toggleAgent">
+            {{ agent.open ? "收起助手" : "智能助手" }}
+          </button>
+
+          <section v-if="agent.open" class="agent-panel">
+            <div class="agent-panel-header">
+              <div>
+                <strong>购花智能助手</strong>
+                <p>帮你推荐花材、花语和送礼场景</p>
+              </div>
+            </div>
+
+            <div class="agent-messages">
+              <article
+                v-for="(message, index) in agent.messages"
+                :key="`${message.role}-${index}`"
+                class="agent-message"
+                :class="message.role"
+              >
+                <span class="agent-role">{{ message.role === "assistant" ? "助手" : "我" }}</span>
+                <p>{{ message.text }}</p>
+              </article>
+            </div>
+
+            <form class="agent-form" @submit.prevent="sendAgentMessage">
+              <textarea
+                v-model="agent.input"
+                class="input-field agent-input"
+                rows="3"
+                placeholder="比如：送生日花礼该选什么？预算 200 左右，想温柔一点。"
+              ></textarea>
+              <button class="btn btn-primary" type="submit" :disabled="agent.sending">
+                {{ agent.sending ? "思考中..." : "发送" }}
+              </button>
+            </form>
+          </section>
+        </div>
       </div>
     </template>
   </div>

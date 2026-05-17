@@ -699,12 +699,15 @@ select.input-field {
   border-radius: 16px;
   background: var(--bg-warm);
   border: 1px solid var(--line-light);
+  box-shadow: var(--shadow-sm);
   transition: all var(--transition);
 }
 
 .rank-item:hover {
   border-color: var(--primary-medium);
   background: var(--primary-soft);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
 }
 
 .rank-badge {
@@ -771,11 +774,13 @@ select.input-field {
   border-radius: 16px;
   background: var(--danger-soft);
   border: 1px solid rgba(239, 68, 68, 0.15);
+  box-shadow: var(--shadow-sm);
   transition: all var(--transition);
 }
 
 .warn-item:hover {
   border-color: rgba(239, 68, 68, 0.3);
+  transform: translateY(-2px);
 }
 
 .warn-info strong {
@@ -815,12 +820,14 @@ select.input-field {
   border-radius: 16px;
   background: var(--bg-warm);
   border: 1px solid var(--line-light);
+  box-shadow: var(--shadow-sm);
   transition: all var(--transition);
 }
 
 .quick-card:hover {
   border-color: var(--primary-medium);
-  transform: translateY(-1px);
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-md);
 }
 
 .quick-card strong {
@@ -945,6 +952,10 @@ select.input-field {
   display: flex;
   gap: 8px;
   align-items: center;
+}
+
+.wrap-actions {
+  flex-wrap: wrap;
 }
 
 .inline-actions .input-field {

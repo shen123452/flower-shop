@@ -9,6 +9,7 @@ import com.flower.shop.model.AdminUser;
 import com.flower.shop.util.PasswordUtils;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AdminAuthService {
@@ -21,13 +22,10 @@ public class AdminAuthService {
         this.adminUserMapper = adminUserMapper;
     }
 
+    @Transactional
     public AdminSessionStatus login(AdminLoginRequest request, HttpSession session) {
-        String username = trim(request == null ? null : request.getUsername());
-        String password = trim(request == null ? null : request.getPassword());
-
-        if (username.isBlank() || password.isBlank()) {
-            throw new IllegalArgumentException("用户名和密码不能为空");
-        }
+        String username = trim(request.getUsername());
+        String password = trim(request.getPassword());
 
         AdminUser user = adminUserMapper.findByUsername(username);
         if (user == null) {
@@ -42,6 +40,9 @@ public class AdminAuthService {
         if (!PasswordUtils.matches(password, user.getPasswordHash())) {
             throw new UnauthorizedException("账号或密码错误");
         }
+        if (PasswordUtils.needsRehash(user.getPasswordHash())) {
+            adminUserMapper.updatePasswordHash(user.getId(), PasswordUtils.hash(password));
+        }
 
         AdminSessionUser sessionUser = new AdminSessionUser(user.getId(), user.getUsername(), user.getDisplayName());
         session.setAttribute(ADMIN_SESSION_KEY, sessionUser);
@@ -53,8 +54,7 @@ public class AdminAuthService {
     }
 
     public AdminSessionStatus getOptionalSessionStatus(HttpSession session) {
-        HttpSession existing = session;
-        Object value = existing.getAttribute(ADMIN_SESSION_KEY);
+        Object value = session.getAttribute(ADMIN_SESSION_KEY);
         if (value instanceof AdminSessionUser sessionUser) {
             return new AdminSessionStatus(true, sessionUser);
         }

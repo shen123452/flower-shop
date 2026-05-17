@@ -5,6 +5,7 @@ import com.flower.shop.model.AdminSessionStatus;
 import com.flower.shop.model.ApiResponse;
 import com.flower.shop.service.AdminAuthService;
 import jakarta.servlet.http.HttpSession;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -22,7 +23,7 @@ public class AdminAuthController {
     }
 
     @PostMapping("/login")
-    public ApiResponse<AdminSessionStatus> login(@RequestBody AdminLoginRequest request, HttpSession session) {
+    public ApiResponse<AdminSessionStatus> login(@Valid @RequestBody AdminLoginRequest request, HttpSession session) {
         return ApiResponse.ok("登录成功", adminAuthService.login(request, session));
     }
 
