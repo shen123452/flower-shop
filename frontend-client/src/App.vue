@@ -2,26 +2,17 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import { HttpError, request } from "./api/http";
 
-const navItems = [
-  { key: "overview", label: "首页概览", desc: "花店推荐与经营摘要" },
-  { key: "catalog", label: "花材目录", desc: "浏览与筛选当前花材" },
-  { key: "order", label: "在线下单", desc: "填写收货信息并提交订单" },
-  { key: "mine", label: "我的订单", desc: "查看当前账号的订单记录" }
-];
-
 function createSummary() {
-  return {
-    flowerCount: 0,
-    totalStock: 0,
-    todayOrderCount: 0,
-    bestSellerName: "暂无"
-  };
+  return { flowerCount: 0, totalStock: 0, todayOrderCount: 0, bestSellerName: "暂无" };
 }
 
-function createOrderItem() {
+function createHero() {
   return {
-    flowerId: "",
-    quantity: 1
+    title: "节日花礼，让心意先抵达",
+    subtitle: "围绕生日、纪念日、告白与日常惊喜，为你准备更有仪式感的花艺选择。",
+    badge: "今日推荐",
+    primaryActionText: "去选花",
+    secondaryActionText: "查看花语"
   };
 }
 
@@ -31,8 +22,16 @@ function createHome() {
     featuredFlowers: [],
     newArrivalFlowers: [],
     categories: [],
-    categoryPreview: []
+    categoryPreview: [],
+    hero: createHero(),
+    sceneRecommendations: [],
+    flowerMeanings: [],
+    serviceHighlights: []
   };
+}
+
+function createOrderItem(flowerId = "") {
+  return { flowerId, quantity: 1 };
 }
 
 const auth = reactive({
@@ -43,18 +42,8 @@ const auth = reactive({
   user: null
 });
 
-const loginForm = reactive({
-  username: "",
-  password: ""
-});
-
-const registerForm = reactive({
-  username: "",
-  password: "",
-  displayName: "",
-  phone: ""
-});
-
+const loginForm = reactive({ username: "", password: "" });
+const registerForm = reactive({ username: "", password: "", displayName: "", phone: "" });
 const home = reactive(createHome());
 const flowers = ref([]);
 const categories = ref([]);
@@ -66,6 +55,16 @@ const loading = ref(false);
 const loadingOrders = ref(false);
 const submittingOrder = ref(false);
 const confirmation = ref(null);
+const toasts = ref([]);
+const confirmDialog = reactive({
+  visible: false,
+  title: "",
+  message: "",
+  variant: "warning",
+  confirmText: "确认",
+  onConfirm: null
+});
+const cancellingOrderId = ref(null);
 const orderForm = reactive({
   customerName: "",
   phone: "",
@@ -74,28 +73,21 @@ const orderForm = reactive({
   note: "",
   items: [createOrderItem()]
 });
-const message = reactive({
-  text: "",
-  type: "success"
-});
-
-let messageTimer = null;
+let toastId = 0;
 
 const summaryCards = computed(() => [
-  { label: "可售花材", value: home.summary.flowerCount, tone: "amber" },
-  { label: "当前库存", value: home.summary.totalStock, tone: "leaf" },
-  { label: "今日订单", value: home.summary.todayOrderCount, tone: "ink" },
-  { label: "我的订单", value: myOrders.value.length, tone: "rose" }
+  { label: "可售花材", value: home.summary.flowerCount, tone: "rose", hint: "当季在售" },
+  { label: "热销单品", value: home.summary.bestSellerName || "暂无", tone: "gold", hint: "本周关注" },
+  { label: "今日订单", value: home.summary.todayOrderCount, tone: "peach", hint: "当天新下单" },
+  { label: "我的订单", value: myOrders.value.length, tone: "plum", hint: "当前账号" }
 ]);
 
-const accountLabel = computed(() => auth.user?.displayName || auth.user?.username || "花店会员");
-
-const activeViewMeta = computed(() => {
-  return navItems.find((item) => item.key === activeView.value) || navItems[0];
-});
-
-const featuredFlowers = computed(() => home.featuredFlowers.slice(0, 4));
+const featuredFlowers = computed(() => home.featuredFlowers.slice(0, 8));
 const newArrivalFlowers = computed(() => home.newArrivalFlowers.slice(0, 6));
+const meaningHighlights = computed(() => home.flowerMeanings.slice(0, 4));
+const sceneRecommendations = computed(() => home.sceneRecommendations.slice(0, 4));
+const serviceHighlights = computed(() => home.serviceHighlights.slice(0, 4));
+const accountLabel = computed(() => auth.user?.displayName || auth.user?.username || "花店会员");
 
 onMounted(() => {
   setDefaultDeliveryTime();
@@ -123,9 +115,7 @@ async function loadWorkspace() {
   try {
     await Promise.all([loadHome(), loadCatalog(), loadMyOrders()]);
   } catch (error) {
-    if (!handleUnauthorized(error)) {
-      showMessage(error.message, "error");
-    }
+    if (!handleUnauthorized(error)) showMessage(error.message, "error");
   } finally {
     loading.value = false;
   }
@@ -138,16 +128,16 @@ async function loadHome() {
   home.newArrivalFlowers = data.newArrivalFlowers || [];
   home.categories = data.categories || [];
   home.categoryPreview = data.categoryPreview || [];
+  home.hero = { ...createHero(), ...(data.hero || {}) };
+  home.sceneRecommendations = data.sceneRecommendations || [];
+  home.flowerMeanings = data.flowerMeanings || [];
+  home.serviceHighlights = data.serviceHighlights || [];
 }
 
 async function loadCatalog() {
   const params = new URLSearchParams();
-  if (keyword.value.trim()) {
-    params.set("keyword", keyword.value.trim());
-  }
-  if (selectedCategory.value) {
-    params.set("category", selectedCategory.value);
-  }
+  if (keyword.value.trim()) params.set("keyword", keyword.value.trim());
+  if (selectedCategory.value) params.set("category", selectedCategory.value);
   const query = params.toString() ? `?${params.toString()}` : "";
   const data = await request(`/api/client/flowers${query}`);
   flowers.value = data.flowers || [];
@@ -159,9 +149,7 @@ async function loadMyOrders() {
   try {
     myOrders.value = await request("/api/client/orders");
   } catch (error) {
-    if (!handleUnauthorized(error)) {
-      showMessage(error.message, "error");
-    }
+    if (!handleUnauthorized(error)) showMessage(error.message, "error");
   } finally {
     loadingOrders.value = false;
   }
@@ -196,10 +184,7 @@ async function handleLogin() {
   try {
     const data = await request("/api/client/auth/login", {
       method: "POST",
-      body: {
-        username: loginForm.username.trim(),
-        password: loginForm.password
-      }
+      body: { username: loginForm.username.trim(), password: loginForm.password }
     });
     auth.authenticated = Boolean(data?.authenticated);
     auth.user = data?.user || null;
@@ -233,21 +218,39 @@ async function submitSearch() {
   try {
     await loadCatalog();
   } catch (error) {
-    if (!handleUnauthorized(error)) {
-      showMessage(error.message, "error");
-    }
+    if (!handleUnauthorized(error)) showMessage(error.message, "error");
   }
 }
 
 async function chooseCategory(category) {
   selectedCategory.value = category;
+  keyword.value = "";
+  activeView.value = "catalog";
   await submitSearch();
+}
+
+async function applyScene(scene) {
+  selectedCategory.value = scene.category || "";
+  keyword.value = scene.keyword || "";
+  activeView.value = "catalog";
+  await submitSearch();
+}
+
+function jumpToOrderWithFlower(flower) {
+  activeView.value = "order";
+  orderForm.items = [createOrderItem(flower?.id ? String(flower.id) : "")];
 }
 
 async function clearFilters() {
   keyword.value = "";
   selectedCategory.value = "";
   await submitSearch();
+}
+
+function switchToMeanings() {
+  const section = document.getElementById("meaning-section");
+  if (!section) return;
+  section.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 function addOrderItem() {
@@ -274,37 +277,25 @@ async function submitOrder() {
       quantity: item.quantity ? Number(item.quantity) : null
     }))
   };
-
   submittingOrder.value = true;
   try {
-    const data = await request("/api/client/orders", {
-      method: "POST",
-      body: payload
-    });
+    const data = await request("/api/client/orders", { method: "POST", body: payload });
     confirmation.value = data.order;
     showMessage(`订单 #${data.orderId} 已提交`);
     resetOrderForm();
     await Promise.all([loadHome(), loadCatalog(), loadMyOrders()]);
     activeView.value = "mine";
   } catch (error) {
-    if (!handleUnauthorized(error)) {
-      showMessage(error.message, "error");
-    }
+    if (!handleUnauthorized(error)) showMessage(error.message, "error");
   } finally {
     submittingOrder.value = false;
   }
 }
 
 function syncOrderFormFromUser(force = false) {
-  if (!auth.user) {
-    return;
-  }
-  if (force || !orderForm.customerName.trim()) {
-    orderForm.customerName = auth.user.displayName || "";
-  }
-  if (force || !orderForm.phone.trim()) {
-    orderForm.phone = auth.user.phone || "";
-  }
+  if (!auth.user) return;
+  if (force || !orderForm.customerName.trim()) orderForm.customerName = auth.user.displayName || "";
+  if (force || !orderForm.phone.trim()) orderForm.phone = auth.user.phone || "";
 }
 
 function setDefaultDeliveryTime() {
@@ -329,15 +320,7 @@ function resetAuthState() {
   activeView.value = "overview";
   confirmation.value = null;
   loginForm.password = "";
-  resetWorkspaceState();
-}
-
-function resetWorkspaceState() {
-  home.summary = createSummary();
-  home.featuredFlowers = [];
-  home.newArrivalFlowers = [];
-  home.categories = [];
-  home.categoryPreview = [];
+  Object.assign(home, createHome());
   flowers.value = [];
   categories.value = [];
   myOrders.value = [];
@@ -352,78 +335,160 @@ function resetWorkspaceState() {
 }
 
 function handleUnauthorized(error) {
-  if (!(error instanceof HttpError) || error.status !== 401) {
-    return false;
-  }
+  if (!(error instanceof HttpError) || error.status !== 401) return false;
   resetAuthState();
   showMessage("请先登录后查看客户端信息", "error");
   return true;
 }
 
 function showMessage(text, type = "success") {
-  message.text = text;
-  message.type = type;
-  clearTimeout(messageTimer);
-  messageTimer = setTimeout(() => {
-    message.text = "";
+  const id = ++toastId;
+  toasts.value.push({ id, text, type, leaving: false });
+  setTimeout(() => {
+    const toast = toasts.value.find((item) => item.id === id);
+    if (toast) toast.leaving = true;
+    setTimeout(() => {
+      toasts.value = toasts.value.filter((item) => item.id !== id);
+    }, 300);
   }, 2600);
 }
 
+function removeToast(id) {
+  const toast = toasts.value.find((item) => item.id === id);
+  if (toast) toast.leaving = true;
+  setTimeout(() => {
+    toasts.value = toasts.value.filter((item) => item.id !== id);
+  }, 300);
+}
+
+function showConfirm({ title, message, variant = "warning", confirmText = "确认", onConfirm }) {
+  Object.assign(confirmDialog, { visible: true, title, message, variant, confirmText, onConfirm });
+}
+
+function closeConfirm() {
+  confirmDialog.visible = false;
+  confirmDialog.onConfirm = null;
+}
+
+async function handleConfirm() {
+  if (confirmDialog.onConfirm) await confirmDialog.onConfirm();
+  closeConfirm();
+}
+
+async function cancelOrder(orderId) {
+  cancellingOrderId.value = orderId;
+  try {
+    await request(`/api/client/orders/${orderId}/cancel`, { method: "POST" });
+    showMessage(`订单 #${orderId} 已取消`);
+    await Promise.all([loadHome(), loadCatalog(), loadMyOrders()]);
+  } catch (error) {
+    if (!handleUnauthorized(error)) showMessage(error.message, "error");
+  } finally {
+    cancellingOrderId.value = null;
+  }
+}
+
+function confirmCancelOrder(order) {
+  showConfirm({
+    title: "取消订单",
+    message: `确定要取消订单 #${order.id} 吗？取消后库存会自动恢复。`,
+    variant: "danger",
+    confirmText: "确认取消",
+    onConfirm: () => cancelOrder(order.id)
+  });
+}
+
 function formatMoney(value) {
-  return `￥${Number(value || 0).toFixed(2)}`;
+  return `¥${Number(value || 0).toFixed(2)}`;
 }
 
 function formatDateTime(value) {
-  if (!value) {
-    return "-";
-  }
-  return value.replace("T", " ").slice(0, 16);
+  return value ? value.replace("T", " ").slice(0, 16) : "-";
 }
 
 function statusLabel(status) {
-  if (status === "PREPARING") {
-    return "备货中";
-  }
-  if (status === "DELIVERING") {
-    return "配送中";
-  }
-  if (status === "COMPLETED") {
-    return "已完成";
-  }
-  if (status === "CANCELLED") {
-    return "已取消";
-  }
+  if (status === "PREPARING") return "备货中";
+  if (status === "DELIVERING") return "配送中";
+  if (status === "COMPLETED") return "已完成";
+  if (status === "CANCELLED") return "已取消";
   return status;
 }
 
 function statusClass(status) {
-  if (status === "PREPARING") {
-    return "status-chip warn";
-  }
-  if (status === "DELIVERING") {
-    return "status-chip info";
-  }
-  if (status === "COMPLETED") {
-    return "status-chip success";
-  }
-  return "status-chip danger";
+  if (status === "PREPARING") return "status-chip preparing";
+  if (status === "DELIVERING") return "status-chip delivering";
+  if (status === "COMPLETED") return "status-chip completed";
+  return "status-chip cancelled";
 }
 
 function pad(value) {
   return String(value).padStart(2, "0");
 }
+
+function userInitial(user) {
+  return (user?.displayName || user?.username || "U").charAt(0);
+}
 </script>
 
 <template>
   <div class="client-app">
+    <div class="toast-container">
+      <div v-for="toast in toasts" :key="toast.id" class="toast" :class="[toast.type, { leaving: toast.leaving }]">
+        <svg v-if="toast.type === 'success'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M22 11.08V12a10 10 0 11-5.93-9.14" />
+          <polyline points="22 4 12 14.01 9 11.01" />
+        </svg>
+        <svg v-else width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10" />
+          <line x1="12" y1="8" x2="12" y2="12" />
+          <line x1="12" y1="16" x2="12.01" y2="16" />
+        </svg>
+        <span>{{ toast.text }}</span>
+        <button class="toast-close" @click="removeToast(toast.id)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div v-if="confirmDialog.visible" class="modal-overlay" @click.self="closeConfirm">
+      <div class="modal-card">
+        <div class="modal-header">
+          <span class="modal-icon" :class="confirmDialog.variant">
+            <svg v-if="confirmDialog.variant === 'danger'" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+              <line x1="12" y1="9" x2="12" y2="13" />
+              <line x1="12" y1="17" x2="12.01" y2="17" />
+            </svg>
+            <svg v-else width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" y1="8" x2="12" y2="12" />
+              <line x1="12" y1="16" x2="12.01" y2="16" />
+            </svg>
+          </span>
+          <h3>{{ confirmDialog.title }}</h3>
+        </div>
+        <div class="modal-body">{{ confirmDialog.message }}</div>
+        <div class="modal-footer">
+          <button class="btn btn-ghost" type="button" @click="closeConfirm">取消</button>
+          <button class="btn" :class="confirmDialog.variant === 'danger' ? 'btn-danger' : 'btn-primary'" type="button" @click="handleConfirm">
+            {{ confirmDialog.confirmText }}
+          </button>
+        </div>
+      </div>
+    </div>
+
     <template v-if="!auth.ready">
       <main class="auth-shell">
         <section class="login-layout loading-layout">
-          <div class="login-panel compact-panel">
+          <div class="login-panel">
             <div class="login-logo">
-              <span class="logo-mark">花</span>
-              <div class="logo-copy">
+              <span class="logo-icon">✿</span>
+              <div class="logo-text">
                 <strong>花店客户端</strong>
+                <span>正在为你准备今日花礼...</span>
               </div>
             </div>
           </div>
@@ -434,83 +499,78 @@ function pad(value) {
     <template v-else-if="!auth.authenticated">
       <main class="auth-shell">
         <section class="login-layout">
-          <aside class="login-visual client-visual"></aside>
+          <aside class="login-visual">
+            <div class="visual-badge">Festival Picks</div>
+            <div class="visual-copy">
+              <h2>把节日浪漫，提前送到她的手里</h2>
+              <p>精选玫瑰、郁金香、洋桔梗与节庆花礼，让生日、告白、纪念日和日常惊喜都更有仪式感。</p>
+            </div>
+            <div class="visual-quote">
+              <span>本周热推</span>
+              <strong>适合送礼的花束，先选气氛，再选花材。</strong>
+            </div>
+            <div class="visual-stats-grid">
+              <div class="stat-card">
+                <span>精选花材</span>
+                <strong>50+</strong>
+              </div>
+              <div class="stat-card accent">
+                <span>满意客户</span>
+                <strong>1000+</strong>
+              </div>
+              <div class="stat-card soft">
+                <span>同城配送</span>
+                <strong>更准时</strong>
+              </div>
+            </div>
+          </aside>
 
-          <section class="login-panel compact-panel">
+          <section class="login-panel">
             <div class="login-logo">
-              <span class="logo-mark">花</span>
-              <div class="logo-copy">
+              <span class="logo-icon">✿</span>
+              <div class="logo-text">
                 <strong>花店客户端</strong>
+                <span>欢迎回来，挑一束会说话的花</span>
               </div>
             </div>
 
             <div class="auth-switch">
-              <button
-                type="button"
-                class="switch-button"
-                :class="{ active: auth.mode === 'login' }"
-                @click="auth.mode = 'login'"
-              >
-                登录
-              </button>
-              <button
-                type="button"
-                class="switch-button"
-                :class="{ active: auth.mode === 'register' }"
-                @click="auth.mode = 'register'"
-              >
-                注册
-              </button>
+              <button type="button" class="switch-btn" :class="{ active: auth.mode === 'login' }" @click="auth.mode = 'login'">登录</button>
+              <button type="button" class="switch-btn" :class="{ active: auth.mode === 'register' }" @click="auth.mode = 'register'">注册</button>
             </div>
 
-            <div v-if="message.text" class="message-strip" :class="message.type">
-              {{ message.text }}
-            </div>
-
-            <form v-if="auth.mode === 'login'" class="login-form compact-form" @submit.prevent="handleLogin">
-              <input
-                v-model="loginForm.username"
-                type="text"
-                autocomplete="username"
-                placeholder="请输入用户名"
-              />
-              <input
-                v-model="loginForm.password"
-                type="password"
-                autocomplete="current-password"
-                placeholder="请输入密码"
-              />
-              <button class="primary-button" type="submit" :disabled="auth.submitting">
+            <form v-if="auth.mode === 'login'" class="login-form auth-card" @submit.prevent="handleLogin">
+              <div class="form-group">
+                <label>用户名</label>
+                <input v-model="loginForm.username" class="input-field" type="text" autocomplete="username" placeholder="请输入用户名" />
+              </div>
+              <div class="form-group">
+                <label>密码</label>
+                <input v-model="loginForm.password" class="input-field" type="password" autocomplete="current-password" placeholder="请输入密码" />
+              </div>
+              <button class="btn btn-primary btn-lg" type="submit" :disabled="auth.submitting" style="width: 100%">
                 {{ auth.submitting ? "登录中..." : "登录" }}
               </button>
             </form>
 
-            <form v-else class="login-form compact-form" @submit.prevent="handleRegister">
-              <input
-                v-model="registerForm.username"
-                type="text"
-                autocomplete="username"
-                placeholder="请输入用户名"
-              />
-              <input
-                v-model="registerForm.displayName"
-                type="text"
-                autocomplete="nickname"
-                placeholder="请输入昵称"
-              />
-              <input
-                v-model="registerForm.phone"
-                type="text"
-                autocomplete="tel"
-                placeholder="请输入手机号"
-              />
-              <input
-                v-model="registerForm.password"
-                type="password"
-                autocomplete="new-password"
-                placeholder="请输入密码"
-              />
-              <button class="primary-button" type="submit" :disabled="auth.submitting">
+            <form v-else class="login-form auth-card" @submit.prevent="handleRegister">
+              <div class="form-group">
+                <label>用户名</label>
+                <input v-model="registerForm.username" class="input-field" type="text" autocomplete="username" placeholder="请输入用户名" />
+              </div>
+              <div class="form-group">
+                <label>昵称</label>
+                <input v-model="registerForm.displayName" class="input-field" type="text" autocomplete="nickname" placeholder="请输入昵称" />
+              </div>
+              <div class="form-group">
+                <label>手机号</label>
+                <input v-model="registerForm.phone" class="input-field" type="text" autocomplete="tel" placeholder="请输入手机号" />
+              </div>
+              <div class="form-group">
+                <label>密码</label>
+                <input v-model="registerForm.password" class="input-field" type="password" autocomplete="new-password" placeholder="请输入密码" />
+              </div>
+              <button class="btn btn-primary btn-lg" type="submit" :disabled="auth.submitting" style="width: 100%">
                 {{ auth.submitting ? "注册中..." : "注册并保存" }}
               </button>
             </form>
@@ -520,250 +580,285 @@ function pad(value) {
     </template>
 
     <template v-else>
-      <div class="workspace-shell">
-        <aside class="sidebar client-sidebar">
-          <div class="sidebar-brand">
-            <p class="eyebrow light">花店会员中心</p>
-            <h2>客户端</h2>
-            <span>{{ loading ? "数据同步中" : "已登录，可查看信息" }}</span>
-          </div>
-
-          <div class="sidebar-user">
-            <strong>{{ accountLabel }}</strong>
-            <small>{{ auth.user?.username }}</small>
-          </div>
-
-          <nav class="sidebar-nav">
-            <button
-              v-for="item in navItems"
-              :key="item.key"
-              type="button"
-              class="nav-item"
-              :class="{ active: activeView === item.key }"
-              @click="activeView = item.key"
-            >
-              <span class="nav-dot"></span>
-              <span class="nav-copy">
-                <strong>{{ item.label }}</strong>
-                <small>{{ item.desc }}</small>
+      <div class="client-shell">
+        <header class="client-topbar">
+          <div class="client-topbar-inner">
+            <button type="button" class="client-brand" @click="activeView = 'overview'">
+              <span class="client-brand-icon">✿</span>
+              <span class="client-brand-text">
+                <strong>花语鲜花</strong>
+                <small>FLOWER LANGUAGE</small>
               </span>
             </button>
-          </nav>
 
-          <div class="sidebar-actions">
-            <button class="ghost-button sidebar-link" type="button" @click="loadWorkspace">刷新数据</button>
-            <a class="ghost-button sidebar-link" href="/admin/">管理端入口</a>
-            <button class="ghost-button sidebar-link" type="button" @click="handleLogout">退出登录</button>
-          </div>
-        </aside>
+            <nav class="client-nav">
+              <button type="button" class="client-nav-link" :class="{ active: activeView === 'overview' }" @click="activeView = 'overview'">首页</button>
+              <button type="button" class="client-nav-link" :class="{ active: activeView === 'catalog' }" @click="activeView = 'catalog'">全部鲜花</button>
+              <button type="button" class="client-nav-link" :class="{ active: activeView === 'order' }" @click="activeView = 'order'">在线下单</button>
+              <button type="button" class="client-nav-link" :class="{ active: activeView === 'mine' }" @click="activeView = 'mine'">我的订单</button>
+            </nav>
 
-        <main class="workspace-main">
-          <header class="main-header">
-            <div>
-              <p class="eyebrow">会员工作区</p>
-              <h1>{{ activeViewMeta.label }}</h1>
-              <p class="header-tip">{{ activeViewMeta.desc }}</p>
+            <div class="client-toolbar">
+              <form class="client-search" @submit.prevent="submitSearch">
+                <input v-model="keyword" class="input-field" type="text" placeholder="搜索花束、分类、颜色..." />
+              </form>
+              <span class="status-badge online">
+                <span class="status-dot"></span>
+                {{ loading ? "同步中" : accountLabel }}
+              </span>
+              <button type="button" class="client-avatar" @click="handleLogout">{{ userInitial(auth.user) }}</button>
             </div>
-
-            <div class="header-status">
-              <span class="online-pill">{{ loading ? "同步中" : "会话有效" }}</span>
-              <span class="date-chip">热销花材：{{ home.summary.bestSellerName || "暂无" }}</span>
-            </div>
-          </header>
-
-          <div v-if="message.text" class="message-strip" :class="message.type">
-            {{ message.text }}
           </div>
+        </header>
+
+        <main class="client-main">
+          <template v-if="activeView === 'overview' || activeView === 'catalog'">
+            <section class="hero-panel client-hero">
+              <div class="hero-copy">
+                <span class="hero-badge">{{ home.hero.badge }}</span>
+                <h2>{{ home.hero.title }}</h2>
+                <p>{{ home.hero.subtitle }}</p>
+                <div class="hero-actions">
+                  <button class="btn btn-primary" type="button" @click="activeView = 'catalog'">{{ home.hero.primaryActionText }}</button>
+                  <button class="btn btn-ghost" type="button" @click="switchToMeanings">{{ home.hero.secondaryActionText }}</button>
+                </div>
+              </div>
+              <div class="hero-insight">
+                <div class="hero-mini-card">
+                  <span>本周热卖</span>
+                  <strong>{{ home.summary.bestSellerName || "暂无" }}</strong>
+                  <small>适合节日送礼与表达心意</small>
+                </div>
+                <div class="hero-mini-card soft">
+                  <span>库存充足</span>
+                  <strong>{{ home.summary.totalStock }}</strong>
+                  <small>支持当日拣花与配送安排</small>
+                </div>
+              </div>
+            </section>
+
+            <section class="client-category-strip">
+              <button type="button" class="category-chip" :class="{ active: selectedCategory === '' }" @click="chooseCategory('')">全部鲜花</button>
+              <button v-for="cat in categories" :key="cat" type="button" class="category-chip" :class="{ active: selectedCategory === cat }" @click="chooseCategory(cat)">
+                {{ cat }}
+              </button>
+            </section>
+          </template>
 
           <template v-if="activeView === 'overview'">
-            <section class="metric-grid">
-              <article
-                v-for="card in summaryCards"
-                :key="card.label"
-                class="metric-card"
-                :class="card.tone"
-              >
-                <span>{{ card.label }}</span>
-                <strong>{{ card.value }}</strong>
+            <section class="metric-grid client-metrics">
+              <article v-for="card in summaryCards" :key="card.label" class="metric-card" :class="card.tone">
+                <div class="metric-label">{{ card.label }}</div>
+                <div class="metric-value">{{ card.value }}</div>
+                <div class="metric-hint">{{ card.hint }}</div>
               </article>
             </section>
 
-            <section class="content-grid two-columns">
+            <section class="content-grid two-cols">
               <article class="panel">
-                <div class="panel-head">
+                <div class="panel-header">
                   <div>
-                    <p class="eyebrow">精选推荐</p>
-                    <h3>热门花材</h3>
+                    <div class="panel-label">场景推荐</div>
+                    <h3>先按心意，再挑花礼</h3>
                   </div>
                 </div>
+                <div v-if="!sceneRecommendations.length" class="empty-state">当前暂无场景推荐。</div>
+                <div v-else class="scene-grid">
+                  <button
+                    v-for="scene in sceneRecommendations"
+                    :key="scene.key"
+                    type="button"
+                    class="scene-card"
+                    :style="{ '--scene-accent': scene.accent || '#e85d75' }"
+                    @click="applyScene(scene)"
+                  >
+                    <strong>{{ scene.title }}</strong>
+                    <p>{{ scene.description }}</p>
+                    <span>{{ scene.category || scene.keyword || "查看推荐" }}</span>
+                  </button>
+                </div>
+              </article>
 
-                <div v-if="!featuredFlowers.length" class="empty-state">当前没有推荐花材。</div>
+              <article class="panel">
+                <div class="panel-header">
+                  <div>
+                    <div class="panel-label">服务亮点</div>
+                    <h3>让送花更省心</h3>
+                  </div>
+                </div>
+                <div class="service-stack">
+                  <article v-for="item in serviceHighlights" :key="item.title" class="service-card">
+                    <strong>{{ item.title }}</strong>
+                    <p>{{ item.description }}</p>
+                  </article>
+                </div>
+              </article>
+            </section>
 
-                <div v-else class="flower-grid">
-                  <article v-for="flower in featuredFlowers" :key="flower.id" class="flower-card">
-                    <span class="flower-tag">{{ flower.category }}</span>
-                    <strong>{{ flower.name }}</strong>
-                    <p>{{ flower.color }} · {{ flower.description || "适合当前季节花束" }}</p>
-                    <div class="flower-meta">
-                      <span>{{ formatMoney(flower.price) }}</span>
-                      <small>库存 {{ flower.stock }}</small>
-                    </div>
+            <section class="panel client-product-panel">
+              <div class="panel-header">
+                <div>
+                  <div class="panel-label">精选花材</div>
+                  <h3>热销花束</h3>
+                </div>
+                <span class="panel-meta">{{ featuredFlowers.length }} 件推荐</span>
+              </div>
+              <div v-if="!featuredFlowers.length" class="empty-state">当前没有推荐花材。</div>
+              <div v-else class="flower-grid">
+                <article v-for="flower in featuredFlowers" :key="flower.id" class="flower-card interactive">
+                  <span class="flower-tag">{{ flower.category }}</span>
+                  <strong>{{ flower.name }}</strong>
+                  <p>{{ flower.color }} · {{ flower.description || "适合作为节日心意和惊喜礼物" }}</p>
+                  <div class="flower-meta">
+                    <span class="price">{{ formatMoney(flower.price) }}</span>
+                    <span class="stock">库存 {{ flower.stock }}</span>
+                  </div>
+                  <button class="btn btn-primary btn-sm" type="button" @click="jumpToOrderWithFlower(flower)">立即选购</button>
+                </article>
+              </div>
+            </section>
+
+            <section class="content-grid two-cols">
+              <article id="meaning-section" class="panel">
+                <div class="panel-header">
+                  <div>
+                    <div class="panel-label">花语灵感</div>
+                    <h3>用花替你表达</h3>
+                  </div>
+                </div>
+                <div v-if="!meaningHighlights.length" class="empty-state">当前暂无花语内容。</div>
+                <div v-else class="meaning-grid">
+                  <article v-for="item in meaningHighlights" :key="`${item.flowerName}-${item.occasion}`" class="meaning-card">
+                    <span>{{ item.occasion }}</span>
+                    <strong>{{ item.flowerName }}</strong>
+                    <p>{{ item.meaning }}</p>
                   </article>
                 </div>
               </article>
 
               <article class="panel">
-                <div class="panel-head">
+                <div class="panel-header">
                   <div>
-                    <p class="eyebrow">新品花材</p>
+                    <div class="panel-label">新品花材</div>
                     <h3>最近上新</h3>
                   </div>
                 </div>
-
                 <div v-if="!newArrivalFlowers.length" class="empty-state">暂无新品花材。</div>
-
                 <div v-else class="flower-stack">
                   <article v-for="flower in newArrivalFlowers" :key="flower.id" class="stack-row">
                     <div>
                       <strong>{{ flower.name }}</strong>
                       <p>{{ flower.category }} / {{ flower.color }}</p>
                     </div>
-                    <span>{{ formatMoney(flower.price) }}</span>
+                    <span class="price">{{ formatMoney(flower.price) }}</span>
                   </article>
                 </div>
               </article>
             </section>
           </template>
 
-          <template v-else-if="activeView === 'catalog'">
-            <section class="panel">
-              <div class="panel-head">
+          <template v-if="activeView === 'catalog'">
+            <section class="panel client-product-panel">
+              <div class="panel-header">
                 <div>
-                  <p class="eyebrow">商品筛选</p>
-                  <h3>花材目录</h3>
+                  <div class="panel-label">商品筛选</div>
+                  <h3>全部鲜花</h3>
                 </div>
-                <span>{{ flowers.length }} 件商品</span>
+                <span class="panel-meta">{{ flowers.length }} 件商品</span>
               </div>
-
               <form class="search-bar" @submit.prevent="submitSearch">
-                <input v-model="keyword" type="text" placeholder="按名称、分类、颜色搜索" />
-                <button class="secondary-button" type="submit">查询</button>
-                <button class="ghost-button" type="button" @click="clearFilters">清空</button>
+                <input v-model="keyword" class="input-field" type="text" placeholder="按名称、分类、颜色搜索" />
+                <button class="btn btn-secondary" type="submit">查询</button>
+                <button class="btn btn-ghost" type="button" @click="clearFilters">清空</button>
               </form>
-
-              <div class="category-row">
-                <button
-                  type="button"
-                  class="category-chip"
-                  :class="{ active: selectedCategory === '' }"
-                  @click="chooseCategory('')"
-                >
-                  全部
-                </button>
-                <button
-                  v-for="category in categories"
-                  :key="category"
-                  type="button"
-                  class="category-chip"
-                  :class="{ active: selectedCategory === category }"
-                  @click="chooseCategory(category)"
-                >
-                  {{ category }}
-                </button>
-              </div>
-
-              <div class="flower-grid">
-                <article v-for="flower in flowers" :key="flower.id" class="flower-card">
+              <div v-if="!flowers.length" class="empty-state">没有找到匹配的花材。</div>
+              <div v-else class="flower-grid">
+                <article v-for="flower in flowers" :key="flower.id" class="flower-card interactive">
                   <span class="flower-tag">{{ flower.category }}</span>
                   <strong>{{ flower.name }}</strong>
-                  <p>{{ flower.color }} · {{ flower.description || "适合即买即送" }}</p>
+                  <p>{{ flower.color }} · {{ flower.description || "适合即买即送，表达当下心意" }}</p>
                   <div class="flower-meta">
-                    <span>{{ formatMoney(flower.price) }}</span>
-                    <small :class="{ warning: flower.lowStock }">库存 {{ flower.stock }}</small>
+                    <span class="price">{{ formatMoney(flower.price) }}</span>
+                    <span class="stock" :class="{ low: flower.lowStock }">库存 {{ flower.stock }}</span>
                   </div>
+                  <button class="btn btn-primary btn-sm" type="button" @click="jumpToOrderWithFlower(flower)">立即选购</button>
                 </article>
               </div>
             </section>
           </template>
 
-          <template v-else-if="activeView === 'order'">
-            <section class="content-grid two-columns">
+          <template v-if="activeView === 'order'">
+            <section class="content-grid two-cols">
               <article class="panel">
-                <div class="panel-head">
+                <div class="panel-header">
                   <div>
-                    <p class="eyebrow">提交订单</p>
+                    <div class="panel-label">提交订单</div>
                     <h3>在线下单</h3>
                   </div>
                 </div>
-
                 <form class="form-grid" @submit.prevent="submitOrder">
-                  <label>
-                    收件人姓名
-                    <input v-model="orderForm.customerName" type="text" />
-                  </label>
-                  <label>
-                    联系电话
-                    <input v-model="orderForm.phone" type="text" />
-                  </label>
-                  <label class="full-span">
-                    配送地址
-                    <input v-model="orderForm.deliveryAddress" type="text" placeholder="请输入详细收货地址" />
-                  </label>
-                  <label>
-                    配送时间
-                    <input v-model="orderForm.deliveryTime" type="datetime-local" />
-                  </label>
-                  <label class="full-span">
-                    订单备注
-                    <textarea v-model="orderForm.note" rows="3" placeholder="如贺卡内容、包装偏好等"></textarea>
-                  </label>
+                  <div class="form-group">
+                    <label>收件人姓名</label>
+                    <input v-model="orderForm.customerName" class="input-field" type="text" />
+                  </div>
+                  <div class="form-group">
+                    <label>联系电话</label>
+                    <input v-model="orderForm.phone" class="input-field" type="text" />
+                  </div>
+                  <div class="form-group full-span">
+                    <label>配送地址</label>
+                    <input v-model="orderForm.deliveryAddress" class="input-field" type="text" placeholder="请输入详细收货地址" />
+                  </div>
+                  <div class="form-group">
+                    <label>配送时间</label>
+                    <input v-model="orderForm.deliveryTime" class="input-field" type="datetime-local" />
+                  </div>
+                  <div class="form-group full-span">
+                    <label>订单备注</label>
+                    <textarea v-model="orderForm.note" class="input-field" rows="3" placeholder="如贺卡内容、包装偏好等"></textarea>
+                  </div>
                 </form>
 
                 <div class="line-items">
-                  <div class="panel-head compact-head">
+                  <div class="line-items-header">
                     <strong>花材明细</strong>
-                    <button class="ghost-button" type="button" @click="addOrderItem">增加一行</button>
+                    <button class="btn btn-sm btn-ghost" type="button" @click="addOrderItem">增加一行</button>
                   </div>
-
                   <div v-for="(item, index) in orderForm.items" :key="index" class="line-row">
-                    <label>
-                      花材
-                      <select v-model="item.flowerId">
+                    <div class="form-group">
+                      <label>花材</label>
+                      <select v-model="item.flowerId" class="input-field">
                         <option value="">请选择花材</option>
                         <option v-for="flower in flowers" :key="flower.id" :value="flower.id">
                           {{ flower.name }}（库存 {{ flower.stock }}，{{ formatMoney(flower.price) }}）
                         </option>
                       </select>
-                    </label>
-                    <label>
-                      数量
-                      <input v-model="item.quantity" type="number" min="1" step="1" />
-                    </label>
-                    <button class="ghost-button remove-button" type="button" @click="removeOrderItem(index)">
-                      删除
-                    </button>
+                    </div>
+                    <div class="form-group">
+                      <label>数量</label>
+                      <input v-model="item.quantity" class="input-field" type="number" min="1" step="1" />
+                    </div>
+                    <button class="btn btn-sm btn-ghost" type="button" @click="removeOrderItem(index)" style="align-self: end; color: var(--danger)">删除</button>
                   </div>
                 </div>
 
-                <button class="primary-button submit-button" type="button" :disabled="submittingOrder" @click="submitOrder">
-                  {{ submittingOrder ? "提交中..." : "提交订单" }}
-                </button>
+                <div class="submit-section">
+                  <button class="btn btn-primary btn-lg" type="button" :disabled="submittingOrder" @click="submitOrder">
+                    {{ submittingOrder ? "提交中..." : "提交订单" }}
+                  </button>
+                </div>
               </article>
 
               <article class="panel">
-                <div class="panel-head">
+                <div class="panel-header">
                   <div>
-                    <p class="eyebrow">订单回执</p>
+                    <div class="panel-label">订单回执</div>
                     <h3>最近提交</h3>
                   </div>
                 </div>
-
-                <div v-if="!confirmation" class="empty-state">
-                  提交订单后，这里会显示本次订单的金额、状态和花材明细。
-                </div>
-
-                <div v-else class="order-card detail">
-                  <div class="order-head">
+                <div v-if="!confirmation" class="empty-state">提交订单后，这里会显示本次订单的金额、状态和花材明细。</div>
+                <div v-else class="order-card">
+                  <div class="order-header">
                     <div>
                       <strong>订单 #{{ confirmation.id }}</strong>
                       <p>{{ confirmation.customerName }} · {{ confirmation.phone || "未留电话" }}</p>
@@ -774,9 +869,9 @@ function pad(value) {
                     <span>配送 {{ formatDateTime(confirmation.deliveryTime) }}</span>
                     <span>金额 {{ formatMoney(confirmation.totalAmount) }}</span>
                   </div>
-                  <div class="chip-row">
-                    <span v-for="item in confirmation.items" :key="`${confirmation.id}-${item.id || item.flowerId}`">
-                      {{ item.flowerName }} × {{ item.quantity }}
+                  <div class="order-items">
+                    <span v-for="item in confirmation.items" :key="`${confirmation.id}-${item.id || item.flowerId}`" class="item-tag">
+                      {{ item.flowerName }} x{{ item.quantity }}
                     </span>
                   </div>
                 </div>
@@ -784,47 +879,71 @@ function pad(value) {
             </section>
           </template>
 
-          <template v-else>
+          <template v-if="activeView === 'mine'">
             <section class="panel">
-              <div class="panel-head">
+              <div class="panel-header">
                 <div>
-                  <p class="eyebrow">订单记录</p>
+                  <div class="panel-label">订单记录</div>
                   <h3>我的订单</h3>
                 </div>
-                <span>{{ myOrders.length }} 笔订单</span>
+                <span class="panel-meta">{{ myOrders.length }} 笔订单</span>
               </div>
-
               <div v-if="loadingOrders" class="empty-state">正在加载订单记录...</div>
               <div v-else-if="!myOrders.length" class="empty-state">当前账号还没有订单记录。</div>
-
-              <div v-else class="order-list">
-                <article v-for="order in myOrders" :key="order.id" class="order-card detail">
-                  <div class="order-head">
+              <div v-else class="order-grid">
+                <article v-for="order in myOrders" :key="order.id" class="order-card">
+                  <div class="order-header">
                     <div>
                       <strong>订单 #{{ order.id }}</strong>
                       <p>{{ order.customerName }} · {{ order.phone || "未留电话" }}</p>
                     </div>
                     <span :class="statusClass(order.status)">{{ statusLabel(order.status) }}</span>
                   </div>
-
                   <div class="order-meta">
                     <span>配送 {{ formatDateTime(order.deliveryTime) }}</span>
                     <span>下单 {{ formatDateTime(order.createdAt) }}</span>
                     <span>金额 {{ formatMoney(order.totalAmount) }}</span>
                   </div>
-
-                  <div class="address-block">地址：{{ order.deliveryAddress }}</div>
-                  <div v-if="order.note" class="address-block">备注：{{ order.note }}</div>
-
-                  <div class="chip-row">
-                    <span v-for="item in order.items" :key="`${order.id}-${item.id || item.flowerId}`">
-                      {{ item.flowerName }} × {{ item.quantity }}
+                  <div class="order-address">地址：{{ order.deliveryAddress }}</div>
+                  <div v-if="order.note" class="order-address">备注：{{ order.note }}</div>
+                  <div class="order-items">
+                    <span v-for="item in order.items" :key="`${order.id}-${item.id || item.flowerId}`" class="item-tag">
+                      {{ item.flowerName }} x{{ item.quantity }}
                     </span>
+                  </div>
+                  <div v-if="order.status === 'PREPARING'" class="order-actions">
+                    <button class="btn btn-sm btn-danger" type="button" :disabled="cancellingOrderId === order.id" @click="confirmCancelOrder(order)">
+                      {{ cancellingOrderId === order.id ? "取消中..." : "取消订单" }}
+                    </button>
                   </div>
                 </article>
               </div>
             </section>
           </template>
+
+          <footer v-if="activeView === 'overview' || activeView === 'catalog'" class="client-footer">
+            <div class="client-footer-grid">
+              <div>
+                <div class="client-footer-brand">
+                  <span class="client-brand-icon small">✿</span>
+                  <strong>花语鲜花</strong>
+                </div>
+                <p>精选当季花材，围绕生日、纪念日、告白与日常惊喜提供稳定配送服务。</p>
+              </div>
+              <div>
+                <strong>服务中心</strong>
+                <p>配送政策</p>
+                <p>退换说明</p>
+                <p>常见问题</p>
+              </div>
+              <div>
+                <strong>我的账户</strong>
+                <p @click="activeView = 'mine'">订单记录</p>
+                <p @click="activeView = 'order'">在线下单</p>
+                <p @click="handleLogout">退出登录</p>
+              </div>
+            </div>
+          </footer>
         </main>
       </div>
     </template>

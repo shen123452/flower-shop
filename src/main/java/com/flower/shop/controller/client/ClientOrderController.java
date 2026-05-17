@@ -57,4 +57,11 @@ public class ClientOrderController {
         ClientSessionUser user = clientAuthService.refreshSessionUser(session);
         return ApiResponse.ok(flowerShopService.getClientOrderDetail(id, user.getId()));
     }
+
+    @PostMapping("/{id}/cancel")
+    public ApiResponse<Void> cancelOrder(@PathVariable Long id, HttpSession session) {
+        ClientSessionUser user = clientAuthService.refreshSessionUser(session);
+        flowerShopService.cancelClientOrder(id, user.getId());
+        return ApiResponse.ok("订单已取消", null);
+    }
 }

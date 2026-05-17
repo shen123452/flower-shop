@@ -52,7 +52,7 @@ public class FlowerShopService {
     public Map<String, Object> getAdminDashboard() {
         List<Flower> flowers = flowerMapper.findAll(null);
         List<SaleOrder> allOrders = orderMapper.findAll();
-        List<SaleOrder> recentOrders = orderMapper.findRecent(6);
+        List<SaleOrder> recentOrders = orderMapper.findRecent(5);
         attachItems(recentOrders);
 
         Map<String, Object> payload = new LinkedHashMap<>();
@@ -67,12 +67,20 @@ public class FlowerShopService {
     }
 
     public Map<String, Object> getClientHomeData() {
+        List<Flower> featuredFlowers = flowerMapper.findHotFlowers(6);
+        List<Flower> newestFlowers = flowerMapper.findNewestFlowers(6);
+        List<String> categories = flowerMapper.findCategories();
+
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("summary", buildSummary(flowerMapper.findAll(null), orderMapper.findAll()));
-        payload.put("featuredFlowers", flowerMapper.findHotFlowers(6));
-        payload.put("newArrivalFlowers", flowerMapper.findNewestFlowers(6));
-        payload.put("categories", flowerMapper.findCategories());
+        payload.put("featuredFlowers", featuredFlowers);
+        payload.put("newArrivalFlowers", newestFlowers);
+        payload.put("categories", categories);
         payload.put("categoryPreview", flowerMapper.findCategoriesPreview(4));
+        payload.put("hero", buildClientHero(featuredFlowers));
+        payload.put("sceneRecommendations", buildSceneRecommendations(categories));
+        payload.put("flowerMeanings", buildFlowerMeanings(featuredFlowers, newestFlowers));
+        payload.put("serviceHighlights", buildServiceHighlights());
         return payload;
     }
 
@@ -204,6 +212,18 @@ public class FlowerShopService {
     }
 
     @Transactional
+    public void cancelClientOrder(Long orderId, Long customerUserId) {
+        SaleOrder order = getOrderDetail(orderId);
+        if (!customerUserId.equals(order.getCustomerUserId())) {
+            throw new UnauthorizedException("不能取消其他用户的订单");
+        }
+        if (order.getStatus() != OrderStatus.PREPARING) {
+            throw new IllegalArgumentException("只有备货中的订单才能取消");
+        }
+        updateOrderStatus(orderId, OrderStatus.CANCELLED);
+    }
+
+    @Transactional
     public void updateOrderStatus(Long orderId, OrderStatus newStatus) {
         if (newStatus == null) {
             throw new IllegalArgumentException("订单状态不能为空");
@@ -221,6 +241,10 @@ public class FlowerShopService {
             throw new IllegalArgumentException("已完成订单不能回退状态");
         }
 
+        if (!isAllowedTransition(currentStatus, newStatus)) {
+            throw new IllegalArgumentException("当前订单状态不支持该操作");
+        }
+
         if (newStatus == OrderStatus.CANCELLED) {
             for (OrderItem item : order.getItems()) {
                 Flower flower = requireFlower(item.getFlowerId());
@@ -233,6 +257,17 @@ public class FlowerShopService {
         }
 
         orderMapper.updateStatus(orderId, newStatus);
+    }
+
+    private boolean isAllowedTransition(OrderStatus currentStatus, OrderStatus newStatus) {
+        if (currentStatus == newStatus) {
+            return true;
+        }
+        return switch (currentStatus) {
+            case PREPARING -> newStatus == OrderStatus.DELIVERING || newStatus == OrderStatus.CANCELLED;
+            case DELIVERING -> newStatus == OrderStatus.COMPLETED;
+            case COMPLETED, CANCELLED -> false;
+        };
     }
 
     private DashboardSummary buildSummary(List<Flower> flowers, List<SaleOrder> orders) {
@@ -275,6 +310,92 @@ public class FlowerShopService {
                 todayRevenue,
                 bestSellerName
         );
+    }
+
+    private Map<String, Object> buildClientHero(List<Flower> featuredFlowers) {
+        String hotFlowerName = featuredFlowers.stream()
+                .findFirst()
+                .map(Flower::getName)
+                .orElse("精选花礼");
+
+        Map<String, Object> hero = new LinkedHashMap<>();
+        hero.put("badge", "今日推荐");
+        hero.put("title", "节日花礼，让心意先抵达");
+        hero.put("subtitle", "围绕生日、纪念日、告白与日常惊喜，为你准备更有仪式感的花艺选择。本周值得关注的是 " + hotFlowerName + "。");
+        hero.put("primaryActionText", "去选花");
+        hero.put("secondaryActionText", "查看花语");
+        return hero;
+    }
+
+    private List<Map<String, Object>> buildSceneRecommendations(List<String> categories) {
+        List<Map<String, Object>> scenes = new ArrayList<>();
+        scenes.add(scene("birthday", "生日送花", "用颜色更明亮的花束传递祝福和惊喜。", findMatchingCategory(categories, "玫瑰", "向日葵", "康乃馨"), "", "#f59aaf"));
+        scenes.add(scene("anniversary", "纪念日告白", "适合表达爱意和纪念情绪，氛围更浓。", findMatchingCategory(categories, "玫瑰", "郁金香"), "", "#e7798f"));
+        scenes.add(scene("opening", "开业祝福", "挑选更有气场和祝福寓意的花材组合。", findMatchingCategory(categories, "百合", "向日葵", "绣球"), "", "#f2a26f"));
+        scenes.add(scene("daily", "日常治愈", "给生活留一点柔软和轻松，适合日常点缀。", findMatchingCategory(categories, "洋桔梗", "郁金香", "满天星"), "", "#9160b8"));
+        return scenes;
+    }
+
+    private Map<String, Object> scene(String key, String title, String description, String category, String keyword, String accent) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("key", key);
+        item.put("title", title);
+        item.put("description", description);
+        item.put("category", category);
+        item.put("keyword", keyword);
+        item.put("accent", accent);
+        return item;
+    }
+
+    private List<Map<String, Object>> buildFlowerMeanings(List<Flower> featuredFlowers, List<Flower> newestFlowers) {
+        List<Map<String, Object>> meanings = new ArrayList<>();
+        meanings.add(flowerMeaning(findFirstFlowerName(featuredFlowers, newestFlowers, "玫瑰"), "热烈、坚定、适合重要表达。", "告白和纪念日"));
+        meanings.add(flowerMeaning(findFirstFlowerName(featuredFlowers, newestFlowers, "郁金香"), "温柔、浪漫、适合送给在意的人。", "生日与约会"));
+        meanings.add(flowerMeaning(findFirstFlowerName(featuredFlowers, newestFlowers, "百合"), "真诚、祝福、适合表达体面和心意。", "祝贺与探望"));
+        meanings.add(flowerMeaning(findFirstFlowerName(featuredFlowers, newestFlowers, "向日葵"), "阳光、鼓励、带来积极情绪。", "朋友与成长时刻"));
+        return meanings;
+    }
+
+    private Map<String, Object> flowerMeaning(String flowerName, String meaning, String occasion) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("flowerName", flowerName);
+        item.put("meaning", meaning);
+        item.put("occasion", occasion);
+        return item;
+    }
+
+    private List<Map<String, Object>> buildServiceHighlights() {
+        List<Map<String, Object>> highlights = new ArrayList<>();
+        highlights.add(serviceHighlight("同城配送", "适合节日、约会和临时惊喜场景，尽量让花束更快抵达。"));
+        highlights.add(serviceHighlight("贺卡备注", "下单时可填写心意文案，让送花表达更完整。"));
+        highlights.add(serviceHighlight("当季推荐", "结合热销花材和上新花材，帮你更快选到不出错的花礼。"));
+        return highlights;
+    }
+
+    private Map<String, Object> serviceHighlight(String title, String description) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("title", title);
+        item.put("description", description);
+        return item;
+    }
+
+    private String findMatchingCategory(List<String> categories, String... keywords) {
+        for (String keyword : keywords) {
+            for (String category : categories) {
+                if (category != null && category.contains(keyword)) {
+                    return category;
+                }
+            }
+        }
+        return categories.isEmpty() ? "" : categories.get(0);
+    }
+
+    private String findFirstFlowerName(List<Flower> featuredFlowers, List<Flower> newestFlowers, String fallback) {
+        return featuredFlowers.stream()
+                .map(Flower::getName)
+                .findFirst()
+                .or(() -> newestFlowers.stream().map(Flower::getName).findFirst())
+                .orElse(fallback);
     }
 
     private void attachItems(List<SaleOrder> orders) {
